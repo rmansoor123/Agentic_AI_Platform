@@ -1,5 +1,6 @@
 """Identity service. M0 is an auth stub: seeded users, real signed tokens. OIDC arrives in M3."""
 
+import hmac
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -9,7 +10,7 @@ from common.config import env
 from common.errors import PlatformError
 from common.service import create_app
 from common.tenancy import TenantDB
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel
 
 db: TenantDB
@@ -82,3 +83,32 @@ async def exchange(
         raise PlatformError("FORBIDDEN", "unregistered agent version")
     delegated = claims.model_copy(update={"actor": body.agent_version_id})
     return TokenResponse(access_token=sign(delegated, env("JWT_PRIVATE_KEY")))
+
+
+class RenewRequest(BaseModel):
+    org_id: str
+    run_id: str
+
+
+@app.post("/v1/token:renew")
+async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> TokenResponse:
+    """A fresh token for an unfinished run, for the same user, merchant and agent only (ADR-0014)."""
+    if not hmac.compare_digest(x_service_key.encode(), env("SERVICE_KEY").encode()):
+        raise PlatformError("UNAUTHENTICATED", "invalid service key")
+    async with db.tx(body.org_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT r.user_id, r.subtenant_id, r.version_id, u.roles, u.subtenant_ids FROM runs r"
+            " JOIN users u USING (org_id, user_id) JOIN agent_versions v USING (org_id, version_id)"
+            " WHERE r.run_id = $1 AND r.status IN ('running','waiting') AND v.status = 'active'",
+            body.run_id,
+        )
+    if row is None or (row["subtenant_id"] and row["subtenant_id"] not in row["subtenant_ids"]):
+        raise PlatformError("FORBIDDEN", "this run cannot be continued")
+    claims = Claims(
+        sub=row["user_id"],
+        org_id=body.org_id,
+        subtenant_id=row["subtenant_id"],
+        roles=row["roles"],
+        actor=row["version_id"],
+    )
+    return TokenResponse(access_token=sign(claims, env("JWT_PRIVATE_KEY")))

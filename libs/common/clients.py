@@ -37,3 +37,17 @@ class Services:
                 code, detail = "UPSTREAM_ERROR", f"{service.lower()} returned {r.status_code}"
             raise PlatformError(code if code in STATUS else "UPSTREAM_ERROR", detail)
         return r.json()
+
+    async def renew_run_token(self, org_id: str, run_id: str) -> str:
+        """For runs that outlive their token: crash recovery and long waits (ADR-0014)."""
+        try:
+            r = await self._http.post(
+                env("IDENTITY_URL") + "/v1/token:renew",
+                json={"org_id": org_id, "run_id": run_id},
+                headers={"X-Service-Key": env("SERVICE_KEY")},
+            )
+        except httpx.HTTPError as exc:
+            raise PlatformError("UNAVAILABLE", "identity unavailable") from exc
+        if r.status_code != 200:
+            raise PlatformError("FORBIDDEN", "this run cannot be continued")
+        return str(r.json()["access_token"])

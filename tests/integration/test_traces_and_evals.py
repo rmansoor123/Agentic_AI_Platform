@@ -61,3 +61,25 @@ async def test_eval_runs_from_the_api():
             await asyncio.sleep(1)
     assert out["status"] == "done" and out["metrics"]["cases"] == 2, out
     assert out["metrics"]["task_success"] == 1, out["results"]
+
+
+@pytest.mark.req("ORCH-F06")
+async def test_branches_overlap_in_time(owner):  # noqa: F811
+    _, ids = await talk(MARIA)
+    trace = int(ULID.from_str(ids["trace_id"].removeprefix("trc_"))).to_bytes(16, "big").hex()
+    auth, steps = (os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"]), {}
+    async with httpx.AsyncClient(auth=auth) as c:
+        for _ in range(45):
+            r = await c.get(f"{LANGFUSE}/api/public/traces/{trace}")
+            found = r.json().get("observations", []) if r.status_code == 200 else []
+            steps = {
+                o["name"]: (o["startTime"], o["endTime"])
+                for o in reversed(found)
+                if o["name"].startswith("step")
+            }
+            if "step merge" in steps and "step deposit_check" in steps:
+                break
+            await asyncio.sleep(1)
+    deposit = steps["step deposit_check"]
+    first = min((o["startTime"], o["endTime"]) for o in found if o["name"] == "step device_think")
+    assert first[0] < deposit[1] and deposit[0] < first[1], (first, deposit)

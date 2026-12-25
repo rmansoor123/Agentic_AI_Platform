@@ -61,6 +61,7 @@ services:
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?run make env}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?run make env}
       AUTH_DEV_MODE: ${AUTH_DEV_MODE:-false}
+      SERVICE_KEY: ${SERVICE_KEY:?run make env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports: ["127.0.0.1:${PORT_IDENTITY:-18001}:8000"]
     depends_on:
@@ -185,6 +186,8 @@ services:
       MCP_GATEWAY_URL: http://mcp-gateway:8000/mcp
       AGENT_PACKAGES: merchant_agents
       CHECKPOINT_KEY: ${CHECKPOINT_KEY:?run make env}
+      SERVICE_KEY: ${SERVICE_KEY}
+      IDENTITY_URL: http://identity-service:8000
     ports: ["127.0.0.1:${PORT_RUNTIME:-18009}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}

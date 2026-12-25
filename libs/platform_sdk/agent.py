@@ -213,17 +213,20 @@ class AgentGraph:
     def __init__(self, state: type) -> None:
         self.graph: Any = StateGraph(state)
 
-    def node(self, name: str, fn: Node) -> None:
+    def node(self, name: str, fn: Node, *, join: bool = False) -> None:
+        """join=True waits for every parallel branch before running."""
+
         async def run(state: Any, config: RunnableConfig) -> dict[str, Any]:
             ctx: AgentContext = config["configurable"]["ctx"]
             ctx.enter_step()
             with span("step", name, **{"run_id": ctx.run_id}):
                 return await fn(state, ctx)
 
-        self.graph.add_node(name, run)
+        self.graph.add_node(name, run, defer=join)
 
     def edge(self, a: str, b: str) -> None:
         self.graph.add_edge(a, b)
 
-    def branch(self, a: str, choose: Callable[[Any], str], targets: list[str]) -> None:
+    def branch(self, a: str, choose: Callable[[Any], str | list[str]], targets: list[str]) -> None:
+        """choose returns one target, or several to run at the same time."""
         self.graph.add_conditional_edges(a, choose, targets)

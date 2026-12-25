@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from common.auth import Claims, require_claims
+from common.auth import Claims, require_claims, verify
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
@@ -34,6 +34,8 @@ services: Services
 redis: Redis
 saver: AsyncPostgresSaver
 tasks: set[asyncio.Task[None]] = set()
+LEASE_S, MAX_RECOVERIES, HISTORY_MESSAGES = 15, 3, 6
+RECOVER = object()  # start value meaning: continue from the last checkpoint
 
 
 @asynccontextmanager
@@ -55,7 +57,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await pool.open()
     serde = EncryptedSerializer.from_pycryptodome_aes(key=bytes.fromhex(env("CHECKPOINT_KEY")))
     saver = AsyncPostgresSaver(pool, serde=serde)  # type: ignore[arg-type]
+    sweeper = asyncio.create_task(sweep())
     yield
+    sweeper.cancel()
+    # Runs cut off here stay "running"; the next runtime picks them up when their lease ends.
+    for task in list(tasks):
+        task.cancel()
+    await asyncio.gather(sweeper, *tasks, return_exceptions=True)
     await pool.close()
     await redis.aclose()
     await services.close()
@@ -83,14 +91,60 @@ def load_graph(definition: dict[str, Any]) -> Any:
     return graph.graph.compile(checkpointer=saver)
 
 
+async def load_history(run: dict[str, Any]) -> list[dict[str, Any]]:
+    async with db.tx(run["org_id"]) as conn:
+        rows = await conn.fetch(
+            "SELECT role, content FROM messages WHERE session_id=$1 AND trace_id<>$2 AND created_at < $3"
+            " ORDER BY created_at DESC, message_id DESC LIMIT $4",
+            run["session_id"],
+            run["trace_id"],
+            run["created_at"],
+            HISTORY_MESSAGES,
+        )
+    return [dict(r) for r in reversed(rows)]
+
+
+async def keep_lease(org_id: str, run_id: str) -> None:
+    while True:
+        await asyncio.sleep(LEASE_S / 3)
+        try:
+            async with db.tx(org_id) as conn:
+                await conn.execute(
+                    "UPDATE runs SET lease_until=now() + make_interval(secs => $2) WHERE run_id=$1",
+                    run_id,
+                    LEASE_S,
+                )
+        except Exception:
+            log.exception("could not extend the lease of %s", run_id)
+
+
+async def advance(graph: Any, config: Any, start: Any, token: str) -> dict[str, Any]:
+    """Run the graph from the beginning, from an answer, or from wherever a crash left it."""
+    if start is not RECOVER:
+        return dict(await graph.ainvoke(start, config))
+    saved = await graph.aget_state(config)
+    if not saved.values and not saved.next:  # crashed before the first checkpoint
+        return dict(await graph.ainvoke({}, config))
+    if not saved.next:  # the graph had finished; only the answer was not delivered
+        return dict(saved.values)
+    state = dict(await graph.ainvoke(None, config))
+    if waiting := state.get("__interrupt__"):
+        # The user may have answered just before the crash. They must not be asked twice.
+        request_id = waiting[0].value["request_id"]
+        approval = await services.call("GET", "APPROVAL", f"/v1/requests/{request_id}", token)
+        if approval["status"] != "pending":
+            state = dict(await graph.ainvoke(Command(resume=approval["status"]), config))
+    return state
+
+
 async def execute(
     claims: Claims,
     token: str,
     run: dict[str, Any],
     definition: dict[str, Any],
-    history: list[dict[str, Any]],
     start: Any,
 ) -> None:
+    history = await load_history(run)
     envelope = Envelope.model_validate_json(run["envelope"])
     attempts: list[dict[str, Any]] = json.loads(run["attempts"])
     stream = f"stream:{envelope.org_id}:{envelope.session_id}"
@@ -99,18 +153,31 @@ async def execute(
         await redis.xadd(stream, {"event": event, "data": json.dumps(data)}, maxlen=1000)
         await redis.expire(stream, 86400)
 
-    async def save(**fields: Any) -> None:
-        columns = ", ".join(f"{name} = ${i}" for i, name in enumerate(fields, 3))
+    async def wait_for(request_id: str) -> None:
         async with db.tx(claims.org_id) as conn:
             await conn.execute(
-                f"UPDATE runs SET attempts=$2, updated_at=now(), {columns} WHERE run_id=$1",  # noqa: S608
+                "UPDATE runs SET status='waiting', waiting_for=$2, attempts=$3, lease_until=NULL, updated_at=now()"
+                " WHERE run_id=$1 AND status='running'",
                 run["run_id"],
+                request_id,
                 json.dumps(attempts),
-                *fields.values(),
             )
 
     async def finish(outcome: str, answer: str, error: str | None = None) -> None:
         async with db.tx(claims.org_id) as conn:
+            # One transaction, and only from "running": a run is answered exactly once.
+            mine = await conn.fetchval(
+                "UPDATE runs SET status=$2, outcome=$3, answer=$4, error=$5, attempts=$6, waiting_for=NULL,"
+                " lease_until=NULL, updated_at=now() WHERE run_id=$1 AND status='running' RETURNING run_id",
+                run["run_id"],
+                "failed" if outcome == "failed" else "done",
+                outcome,
+                answer,
+                error,
+                json.dumps(attempts),
+            )
+            if mine is None:
+                return
             await conn.execute(
                 "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,'assistant',$5)",
                 claims.org_id,
@@ -119,13 +186,6 @@ async def execute(
                 envelope.trace_id,
                 answer,
             )
-        await save(
-            status="failed" if outcome == "failed" else "done",
-            outcome=outcome,
-            answer=answer,
-            error=error,
-            waiting_for=None,
-        )
         if outcome != "resolved":
             tried = ", ".join(f"{a['tool']} ({a['outcome']})" for a in attempts) or "nothing yet"
             await emit(
@@ -166,11 +226,14 @@ async def execute(
             },
         ) as s,
     ):
+        lease = asyncio.create_task(keep_lease(claims.org_id, run["run_id"]))
         try:
-            state = await load_graph(definition).ainvoke(start, config)
+            if run["recoveries"] > MAX_RECOVERIES:
+                raise StopRun("too_many_restarts")
+            state = await advance(load_graph(definition), config, start, token)
             if waiting := state.get("__interrupt__"):
                 request = waiting[0].value
-                await save(status="waiting", waiting_for=request["request_id"])
+                await wait_for(request["request_id"])
                 await emit(
                     "confirmation_request",
                     request
@@ -195,12 +258,52 @@ async def execute(
                 "Something went wrong on our side. I'm passing this to our support team.",
                 type(exc).__name__,
             )
+        finally:
+            lease.cancel()
 
 
 def launch(*args: Any) -> None:
     task = asyncio.create_task(execute(*args))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
+
+
+async def recover(org_id: str, run_id: str) -> None:
+    async with db.tx(org_id) as conn:
+        # Taking the lease in the same statement means only one runtime continues the run.
+        row = await conn.fetchrow(
+            "UPDATE runs SET lease_until=now() + make_interval(secs => $2), recoveries=recoveries+1, updated_at=now()"
+            " WHERE run_id=$1 AND status='running' AND lease_until < now() RETURNING *",
+            run_id,
+            LEASE_S,
+        )
+    if row is None:
+        return
+    log.warning("continuing run %s after its runtime stopped", run_id)
+    try:
+        token = await services.renew_run_token(org_id, run_id)
+    except PlatformError as exc:
+        if exc.code != "FORBIDDEN":
+            raise  # identity is down: the lease ends and the next sweep tries again
+        async with db.tx(org_id) as conn:
+            await conn.execute(
+                "UPDATE runs SET status='failed', outcome='failed', error='access_ended', updated_at=now() WHERE run_id=$1",
+                run_id,
+            )
+        return
+    claims = verify(token, env("JWT_PUBLIC_KEY"))
+    version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
+    launch(claims, token, dict(row), version["definition"], RECOVER)
+
+
+async def sweep() -> None:
+    while True:
+        try:
+            for org_id, run_id in await db.stale_runs():
+                await recover(org_id, run_id)
+        except Exception:
+            log.exception("recovery sweep failed")
+        await asyncio.sleep(LEASE_S / 3)
 
 
 def agent(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
@@ -215,7 +318,6 @@ Auth = Annotated[str, Header()]
 
 class StartRun(BaseModel):
     envelope: Envelope
-    history: list[dict[str, Any]] = []
 
 
 @app.post("/v1/runs", status_code=202)
@@ -229,8 +331,8 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
     async with db.tx(claims.org_id) as conn:
         run = dict(
             await conn.fetchrow(
-                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope)"
-                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9)) RETURNING *",
                 claims.org_id,
                 new_id("run"),
                 e.session_id,
@@ -239,15 +341,15 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
                 claims.actor,
                 e.trace_id,
                 e.model_dump_json(),
+                LEASE_S,
             )
         )
-    launch(claims, token, run, version["definition"], body.history, {})
+    launch(claims, token, run, version["definition"], {})
     return {"run_id": run["run_id"]}
 
 
 class ResumeRun(BaseModel):
     request_id: str
-    history: list[dict[str, Any]] = []
 
 
 @app.post("/v1/runs:resume", status_code=202)
@@ -259,17 +361,18 @@ async def resume_run(body: ResumeRun, claims: Agent, authorization: Auth) -> dic
     async with db.tx(claims.org_id) as conn:
         # Claiming the run here means two resume calls cannot both continue it.
         run = await conn.fetchrow(
-            "UPDATE runs SET status='running', waiting_for=NULL, updated_at=now() WHERE waiting_for=$1 AND status='waiting'"
+            "UPDATE runs SET status='running', waiting_for=NULL, lease_until=now() + make_interval(secs => $5), updated_at=now() WHERE waiting_for=$1 AND status='waiting'"
             " AND user_id=$2 AND version_id=$3 AND subtenant_id IS NOT DISTINCT FROM $4 RETURNING *",
             body.request_id,
             claims.sub,
             claims.actor,
             claims.subtenant_id,
+            LEASE_S,
         )
     if run is None:
         raise PlatformError("NOT_FOUND", "no run is waiting for this confirmation")
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
-    launch(claims, token, dict(run), version["definition"], body.history, Command(resume=approval["status"]))
+    launch(claims, token, dict(run), version["definition"], Command(resume=approval["status"]))
     return {"run_id": run["run_id"]}
 
 

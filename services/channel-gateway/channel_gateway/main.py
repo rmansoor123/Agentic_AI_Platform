@@ -116,10 +116,8 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
     token = authorization.split(" ", 1)[1]
     trace_id = new_id("trc")
     with request_trace(trace_id), span("channel", body.channel):
-        past: list[dict[str, Any]] = []
         if body.session_id:
             await session_of(claims, body.session_id)
-            past = await history(claims, body.session_id)
         session_id = body.session_id or new_id("ses")
         delegated, version = await delegate(token, body.target_agent)
         # Screened before it is stored or passed on. If the check cannot run, the message is refused.
@@ -184,7 +182,7 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
             "RUNTIME",
             "/v1/runs",
             delegated,
-            {"envelope": envelope.model_dump(mode="json"), "history": past},
+            {"envelope": envelope.model_dump(mode="json")},
         )
     return {
         "session_id": session_id,

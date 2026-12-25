@@ -1,7 +1,8 @@
-"""Merchant Support: router, device ReAct loop, deposit workflow, merge. Branches run in turn until ORCH-F06 (M2)."""
+"""Merchant Support: router, device ReAct loop, deposit workflow, merge. The two branches run at the same time."""
 
 import json
-from typing import Any, TypedDict
+import operator
+from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START
 from langgraph.types import interrupt
@@ -29,7 +30,7 @@ class State(TypedDict, total=False):
     citations: list[dict[str, Any]]
     deposit_info: dict[str, Any]
     deposit_text: str
-    escalated: bool
+    escalated: Annotated[bool, operator.or_]  # either branch may set it
     answer: str
 
 
@@ -199,8 +200,9 @@ async def merge(state: State, ctx: AgentContext) -> dict[str, Any]:
     return {"answer": await ctx.guard_output(text)}
 
 
-def after_device(s: State) -> str:
-    return "deposit_check" if s["deposit"] else "merge"
+def branches(s: State) -> list[str]:
+    chosen = ["device_think"] * s["device"] + ["deposit_check"] * s["deposit"]
+    return chosen or ["clarify"]
 
 
 def build() -> AgentGraph:
@@ -214,19 +216,15 @@ def build() -> AgentGraph:
         ("deposit_check", deposit_check),
         ("deposit_case", deposit_case),
         ("deposit_explain", deposit_explain),
-        ("merge", merge),
     ):
         g.node(name, fn)
+    g.node("merge", merge, join=True)
     g.edge(START, "route")
-    g.branch(
-        "route",
-        lambda s: "device_think" if s["device"] else "deposit_check" if s["deposit"] else "clarify",
-        ["device_think", "deposit_check", "clarify"],
-    )
+    g.branch("route", branches, ["device_think", "deposit_check", "clarify"])
     g.branch(
         "device_think",
-        lambda s: "device_act" if s["pending"] else after_device(s),
-        ["device_act", "deposit_check", "merge"],
+        lambda s: "device_act" if s["pending"] else "merge",
+        ["device_act", "merge"],
     )
     g.branch(
         "device_act", lambda s: "confirm" if s["pending"] else "device_think", ["confirm", "device_think"]

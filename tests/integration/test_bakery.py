@@ -89,7 +89,15 @@ async def test_maria_end_to_end(owner):
             ids["trace_id"],
         )
     ]
-    assert tools[0] == "get_device_health" and tools[-2:] == ["get_deposit_status", "create_risk_case"]
+    assert sorted(tools) == [
+        "create_risk_case",
+        "get_deposit_status",
+        "get_device_health",
+        "push_firmware_update",
+    ]
+    # The branches interleave, but each keeps its own order.
+    assert tools.index("get_device_health") < tools.index("push_firmware_update")
+    assert tools.index("get_deposit_status") < tools.index("create_risk_case")
     # The bank number is nowhere: not in messages, runs, snapshots, records or the stream.
     for table in ("messages", "runs", "context_snapshots", "tool_call_records", "guardrail_events"):
         assert (

@@ -1,4 +1,4 @@
-"""Write .env with fresh local secrets. Never overwrites an existing file."""
+"""Write .env with fresh local secrets. An existing file keeps every value; only missing keys are added."""
 
 import base64
 import os
@@ -9,8 +9,6 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 path = Path(sys.argv[1] if len(sys.argv) > 1 else ".env")
-if path.exists():
-    sys.exit(0)
 key = Ed25519PrivateKey.generate()
 b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
 public, secret = "pk-lf-" + secrets.token_hex(16), "sk-lf-" + secrets.token_hex(16)
@@ -30,11 +28,17 @@ lines = {
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
     "LITELLM_MASTER_KEY": "sk-" + secrets.token_hex(24),
     "CHECKPOINT_KEY": secrets.token_hex(32),
+    "SERVICE_KEY": secrets.token_hex(32),
     "AUTH_DEV_MODE": "true",
     "OPENAI_API_KEY": "",
     "ANTHROPIC_API_KEY": "",
 }
-fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(fd, "w") as f:
-    f.writelines(f"{k}={v}\n" for k, v in lines.items())
-print("wrote", path)
+text = path.read_text() if path.exists() else ""
+have = {line.split("=", 1)[0] for line in text.splitlines()}
+missing = {k: v for k, v in lines.items() if k not in have}
+if missing:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n" if text and not text.endswith("\n") else "")
+        f.writelines(f"{k}={v}\n" for k, v in missing.items())
+    print("added to", path, ":", ", ".join(missing))

@@ -44,3 +44,7 @@ class TenantDB:
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute("SELECT set_config('app.org_id', $1, true)", org)
             yield conn
+
+    async def stale_runs(self) -> list[tuple[str, str]]:
+        """(org_id, run_id) of runs whose worker stopped reporting. The only query here that spans tenants."""
+        return [(r["org_id"], r["run_id"]) for r in await self._pool.fetch("SELECT * FROM stale_runs()")]
