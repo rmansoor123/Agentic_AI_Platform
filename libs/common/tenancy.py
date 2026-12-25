@@ -1,0 +1,44 @@
+"""Tenant-scoped data access (XC-TEN-01).
+
+Services never get a raw pool. A connection is only available for a named org, and Postgres
+row-level security enforces it again: with no org set, the policy itself errors.
+"""
+
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import asyncpg
+
+from common.errors import PlatformError
+
+_ORG = re.compile(r"^org_[A-Za-z0-9_]+$")
+
+
+def check_org(org_id: str | None) -> str:
+    if not org_id or not _ORG.match(org_id):
+        raise PlatformError("TENANT_REQUIRED", "a valid org_id is required")
+    return org_id
+
+
+class TenantDB:
+    def __init__(self, pool: "asyncpg.Pool[Any]") -> None:
+        self._pool = pool
+
+    @classmethod
+    async def connect(cls, dsn: str) -> "TenantDB":
+        return cls(await asyncpg.create_pool(dsn, min_size=1, max_size=5))
+
+    async def close(self) -> None:
+        await self._pool.close()
+
+    async def ping(self) -> None:
+        await self._pool.fetchval("SELECT 1")
+
+    @asynccontextmanager
+    async def tx(self, org_id: str | None) -> AsyncIterator[Any]:
+        org = check_org(org_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT set_config('app.org_id', $1, true)", org)
+            yield conn

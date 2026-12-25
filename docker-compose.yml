@@ -1,0 +1,69 @@
+# Host ports: 18000-18999 on 127.0.0.1 only (ADR-0007). PORT_* overrides let the test stack coexist.
+name: agent-platform
+x-service: &service
+  image: agent-platform:dev
+  build: .
+  restart: unless-stopped
+  mem_limit: 256m
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: platform_owner
+      POSTGRES_DB: platform
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run make env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    ports: ["127.0.0.1:${PORT_POSTGRES:-18432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U platform_owner -d platform"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redisdata:/data"]
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 20}
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["--config=/etc/otel.yaml"]
+    volumes: ["./deploy/otel/collector.yaml:/etc/otel.yaml:ro"]
+    # The image has no shell for an in-container check; scripts/wait_healthy.py polls this port.
+    ports: ["127.0.0.1:${PORT_OTEL_HEALTH:-18133}:13133"]
+  migrate:
+    <<: *service
+    restart: "no"
+    command: ["python", "scripts/migrate.py"]
+    environment:
+      OWNER_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
+    depends_on: {postgres: {condition: service_healthy}}
+  identity-service:
+    <<: *service
+    command: ["uvicorn", "identity_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?run make env}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?run make env}
+      AUTH_DEV_MODE: ${AUTH_DEV_MODE:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports: ["127.0.0.1:${PORT_IDENTITY:-18001}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      start_period: 10s
+      retries: 12
+volumes:
+  pgdata:
+  redisdata:
