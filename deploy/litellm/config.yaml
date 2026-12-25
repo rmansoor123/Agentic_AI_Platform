@@ -4,5 +4,7 @@ model_list:
     litellm_params: {model: ollama_chat/qwen2.5:7b, api_base: "http://host.docker.internal:11434", keep_alive: 30m}
   - model_name: gpt-4o-mini
     litellm_params: {model: openai/gpt-4o-mini, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: text-embedding-3-small
+    litellm_params: {model: openai/text-embedding-3-small, api_key: os.environ/OPENAI_API_KEY}
 litellm_settings: {drop_params: true, request_timeout: 60, num_retries: 1, telemetry: false}
 general_settings: {master_key: os.environ/LITELLM_MASTER_KEY}

@@ -6,6 +6,7 @@ prompt, picks a model from the catalog, calls it through LiteLLM and records the
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,8 +24,10 @@ from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+from telemetry.redaction import redact
 from telemetry.setup import span
 
+log = logging.getLogger("model-gateway")
 db: TenantDB
 services: Services
 llm: httpx.AsyncClient
@@ -122,6 +125,101 @@ async def screen(checkpoint: str, text: str, claims: Claims, token: str, trace_i
     return str(r["content"]["text"])
 
 
+async def record_cost(
+    claims: Claims,
+    agent_id: str,
+    version_id: str,
+    team: str,
+    run_id: str | None,
+    trace_id: str | None,
+    model: str,
+    usage: dict[str, Any],
+    cost: float,
+    started: float,
+) -> None:
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute(
+            "INSERT INTO cost_records (org_id, record_id, agent_id, version_id, team, run_id, trace_id, model,"
+            " tokens_in, tokens_out, cost_usd, latency_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+            claims.org_id,
+            new_id("call"),
+            agent_id,
+            version_id,
+            team,
+            run_id,
+            trace_id,
+            model,
+            usage["prompt_tokens"],
+            usage.get("completion_tokens", 0),
+            cost,
+            int((time.monotonic() - started) * 1000),
+        )
+
+
+def price_of(r: httpx.Response, provider: str) -> float:
+    """LiteLLM prices the call. A hosted call without a price is an error, not a free call."""
+    price = r.headers.get("x-litellm-response-cost")
+    if price is None and provider != "ollama":
+        raise PlatformError("UPSTREAM_ERROR", "model call could not be priced")
+    return float(price or 0)
+
+
+async def complete(
+    model: Any,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    claims: Claims,
+    version: dict[str, Any],
+    hints: Hints,
+    *,
+    fallback: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    started = time.monotonic()
+    with span(
+        "chat",
+        model["model_id"],
+        **{
+            "gen_ai.request.model": model["model_id"],
+            "gen_ai.system": model["provider"],
+            "gen_ai.prompt": json.dumps(messages),
+            "agent.version_id": claims.actor,
+            "org_id": claims.org_id,
+            "fallback": fallback,
+        },
+    ) as s:
+        try:
+            r = await llm.post("/v1/chat/completions", json=payload | {"model": model["model_id"]})
+        except httpx.HTTPError as exc:
+            raise PlatformError("UPSTREAM_ERROR", "model provider unreachable") from exc
+        if r.status_code != 200:
+            raise PlatformError("UPSTREAM_ERROR", f"model provider returned {r.status_code}")
+        out: dict[str, Any] = r.json()
+        usage, message = out["usage"], out["choices"][0]["message"]
+        cost = price_of(r, model["provider"])
+        s.set_attributes(
+            {
+                "gen_ai.usage.input_tokens": usage["prompt_tokens"],
+                "gen_ai.usage.output_tokens": usage["completion_tokens"],
+                "gen_ai.usage.cost": cost,
+                "gen_ai.completion": json.dumps(message),
+            }
+        )
+    team = version["definition"]["metadata"]["owner_team"]
+    await record_cost(
+        claims,
+        version["agent_id"],
+        claims.actor or "",
+        team,
+        hints.run_id,
+        hints.trace_id,
+        model["model_id"],
+        usage,
+        cost,
+        started,
+    )
+    return out, message
+
+
 @app.post("/v1/chat/completions")
 async def chat(
     body: ChatRequest, claims: Annotated[Claims, Depends(agent)], authorization: Annotated[str, Header()]
@@ -132,16 +230,19 @@ async def chat(
     wanted = {"capability": hints.capability, "tier": hints.tier}
     if wanted not in [m for m in definition["models"].values() if isinstance(m, dict)]:
         raise PlatformError("FORBIDDEN", "the agent definition does not allow this capability and tier")
+    models = definition["models"]
     async with db.tx(claims.org_id) as conn:
-        model = await conn.fetchrow(
-            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND tier=$1 AND $2 = ANY(capabilities)"
-            " AND $3 = ANY(residency) AND allowed_uses @> $4 ORDER BY priority LIMIT 1",
+        candidates = await conn.fetch(
+            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
+            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5)"
+            " ORDER BY (tier=$1) DESC, priority",
             hints.tier,
             hints.capability,
-            definition["models"]["residency"],
+            models["residency"],
             definition["risk"]["data_classes"],
+            models.get("fallbacks", []),
         )
-    if model is None:
+    if not candidates:
         raise PlatformError(
             "UNAVAILABLE", "no active model fits this capability, tier, residency and data class"
         )
@@ -153,63 +254,61 @@ async def chat(
         return m | {"content": await screen("input", m["content"], claims, token, hints.trace_id)}
 
     messages = await asyncio.gather(*(clean(m) for m in body.messages))
-    payload = body.model_dump(exclude={"metadata", "messages"}, exclude_none=True) | {
-        "model": model["model_id"],
-        "messages": messages,
-    }
-    started = time.monotonic()
-    with span(
-        "chat",
-        model["model_id"],
-        **{
-            "gen_ai.request.model": model["model_id"],
-            "gen_ai.system": model["provider"],
-            "gen_ai.prompt": json.dumps(messages),
-            "agent.version_id": claims.actor,
-            "org_id": claims.org_id,
-        },
-    ) as s:
+    payload = body.model_dump(exclude={"metadata", "messages"}, exclude_none=True) | {"messages": messages}
+    for i, model in enumerate(candidates):
         try:
-            r = await llm.post("/v1/chat/completions", json=payload)
-        except httpx.HTTPError as exc:
-            raise PlatformError("UPSTREAM_ERROR", "model provider unreachable") from exc
-        if r.status_code != 200:
-            raise PlatformError("UPSTREAM_ERROR", f"model provider returned {r.status_code}")
-        out: dict[str, Any] = r.json()
-        usage, message = out["usage"], out["choices"][0]["message"]
-        # LiteLLM prices the call. A hosted call without a price is an error, not a free call.
-        price = r.headers.get("x-litellm-response-cost")
-        if price is None and model["provider"] != "ollama":
-            raise PlatformError("UPSTREAM_ERROR", "model call could not be priced")
-        cost = float(price or 0)
-        s.set_attributes(
-            {
-                "gen_ai.usage.input_tokens": usage["prompt_tokens"],
-                "gen_ai.usage.output_tokens": usage["completion_tokens"],
-                "gen_ai.usage.cost": cost,
-                "gen_ai.completion": json.dumps(message),
-            }
-        )
-    async with db.tx(claims.org_id) as conn:
-        await conn.execute(
-            "INSERT INTO cost_records (org_id, record_id, agent_id, version_id, team, run_id, trace_id, model,"
-            " tokens_in, tokens_out, cost_usd, latency_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-            claims.org_id,
-            new_id("call"),
-            version["agent_id"],
-            claims.actor,
-            definition["metadata"]["owner_team"],
-            hints.run_id,
-            hints.trace_id,
-            model["model_id"],
-            usage["prompt_tokens"],
-            usage["completion_tokens"],
-            cost,
-            int((time.monotonic() - started) * 1000),
-        )
+            out, message = await complete(model, payload, messages, claims, version, hints, fallback=i > 0)
+            break
+        except PlatformError as exc:
+            log.warning("model %s failed: %s", model["model_id"], exc.detail)
+    else:
+        raise PlatformError("UPSTREAM_ERROR", "every model in the fallback chain failed")
     if message.get("content"):
         message["content"] = await screen("output", message["content"], claims, token, hints.trace_id)
     return out
+
+
+class EmbedRequest(BaseModel):
+    input: list[str]
+
+
+@app.post("/v1/embeddings")
+async def embeddings(
+    body: EmbedRequest,
+    claims: Annotated[Claims, Depends(require_claims)],
+    authorization: Annotated[str, Header()],
+) -> dict[str, Any]:
+    """For agents (search, memory) and administrators (ingestion). Text is masked like any other model input."""
+    token, agent_id, team = authorization.split(" ", 1)[1], "platform", "platform"
+    if claims.actor:
+        version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
+        agent_id, team = version["agent_id"], version["definition"]["metadata"]["owner_team"]
+    elif "platform_admin" not in claims.roles:
+        raise PlatformError("FORBIDDEN", "an agent or platform_admin is required")
+    started, model = time.monotonic(), env("EMBEDDING_MODEL")
+    with span("embeddings", model, **{"gen_ai.request.model": model, "org_id": claims.org_id}):
+        try:
+            r = await llm.post(
+                "/v1/embeddings", json={"model": model, "input": [redact(t) for t in body.input]}
+            )
+        except httpx.HTTPError as exc:
+            raise PlatformError("UPSTREAM_ERROR", "embedding provider unreachable") from exc
+        if r.status_code != 200:
+            raise PlatformError("UPSTREAM_ERROR", f"embedding provider returned {r.status_code}")
+    out = r.json()
+    await record_cost(
+        claims,
+        agent_id,
+        claims.actor or "admin",
+        team,
+        None,
+        None,
+        model,
+        out["usage"],
+        price_of(r, "openai"),
+        started,
+    )
+    return {"data": out["data"], "model": model}
 
 
 @app.get("/v1/catalog/models")

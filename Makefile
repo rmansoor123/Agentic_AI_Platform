@@ -1,6 +1,6 @@
 .PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1
 COMPOSE = docker compose
-TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233 PORT_REGISTRY=18102 PORT_APPROVAL=18104 PORT_MCP=18105 PORT_GUARDRAIL=18106 PORT_MODEL=18107 PORT_CONTEXT=18108 PORT_CHANNEL=18100 PORT_RUNTIME=18109 PORT_EVAL=18110 PORT_LANGFUSE=18130
+TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233 PORT_REGISTRY=18102 PORT_APPROVAL=18104 PORT_MCP=18105 PORT_GUARDRAIL=18106 PORT_MODEL=18107 PORT_CONTEXT=18108 PORT_CHANNEL=18100 PORT_RUNTIME=18109 PORT_EVAL=18110 PORT_KNOWLEDGE=18111 PORT_LANGFUSE=18130
 TEST = $(TEST_ENV) docker compose -p agent-platform-test
 
 env:            ## create .env with fresh local secrets if missing
@@ -11,7 +11,7 @@ up: env         ## start the stack and wait until healthy
 down:           ## stop the stack, keep data
 	$(COMPOSE) down
 lint:
-	uv run ruff check . && uv run ruff format --check . && uv run mypy libs services/identity-service services/registry-service services/policy-service services/approval-service services/mcp-gateway services/guardrail-service services/model-gateway services/context-service services/agent-runtime services/channel-gateway services/eval-service packs/merchant
+	uv run ruff check . && uv run ruff format --check . && uv run mypy libs services/identity-service services/registry-service services/policy-service services/approval-service services/mcp-gateway services/guardrail-service services/model-gateway services/context-service services/agent-runtime services/channel-gateway services/eval-service services/knowledge-service packs/merchant
 seed:           ## load the merchant pack and SCN-BAKERY; safe to repeat
 	$(COMPOSE) run --rm seed
 eval:           ## 20 cases against the running stack; AGENTS picks which agents

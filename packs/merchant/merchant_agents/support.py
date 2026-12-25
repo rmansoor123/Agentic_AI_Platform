@@ -14,7 +14,9 @@ PROGRESS = {
     HEALTH: "Checking your card readers…",
     PUSH: "Updating the firmware…",
     RESTART: "Restarting the reader…",
+    "knowledge.search_knowledge": "Looking that up…",
 }
+SEARCH = "knowledge.search_knowledge"
 ROUTER_THRESHOLD, MAX_DEVICE_STEPS = 0.7, 6
 
 
@@ -24,6 +26,7 @@ class State(TypedDict, total=False):
     loop: list[dict[str, Any]]  # the device branch's own model and tool messages
     pending: dict[str, Any] | None
     device_text: str
+    citations: list[dict[str, Any]]
     deposit_info: dict[str, Any]
     deposit_text: str
     escalated: bool
@@ -38,7 +41,14 @@ async def route(state: State, ctx: AgentContext) -> dict[str, Any]:
         device, deposit = r["device"] is True and confident, r["deposit"] is True and confident
     except (ValueError, KeyError, TypeError):
         device = deposit = False  # unusable output means unsure
-    return {"device": device, "deposit": deposit, "loop": [], "pending": None, "escalated": False}
+    return {
+        "device": device,
+        "deposit": deposit,
+        "loop": [],
+        "pending": None,
+        "escalated": False,
+        "citations": [],
+    }
 
 
 async def clarify(state: State, ctx: AgentContext) -> dict[str, Any]:
@@ -105,6 +115,9 @@ async def device_act(state: State, ctx: AgentContext) -> dict[str, Any]:
                 }
             }
         }
+    if p["name"] == SEARCH and out["outcome"] == "success":
+        found = [r["citation"] for r in out["result"]["results"]]
+        return observe(state, out) | {"citations": [*state["citations"], *found]}
     created = p["name"] == "merchant-cases.create_support_case" and out["outcome"] == "success"
     return observe(state, out) | ({"escalated": True} if created else {})
 
@@ -165,6 +178,9 @@ async def deposit_explain(state: State, ctx: AgentContext) -> dict[str, Any]:
 
 async def merge(state: State, ctx: AgentContext) -> dict[str, Any]:
     # Joined, not rewritten by a model, so approved deposit wording cannot change.
+    unique = list({c["uri"]: c for c in state["citations"]}.values())[:3]
+    if unique:
+        await ctx.emit("card", {"card_type": "info", "title": "Sources", "body": "", "citations": unique})
     text = "\n\n".join(t for t in (state.get("device_text"), state.get("deposit_text")) if t)
     return {"answer": await ctx.guard_output(text)}
 

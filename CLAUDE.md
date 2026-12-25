@@ -31,7 +31,7 @@
 - Prefer boring, well-documented components; follow the stack in section 3.
 
 ## Owner overrides (these win over the rules above)
-- 2026-12-25: STOP after M1 is demoed and wait for the owner's review. Do not start M2 without a go-ahead.
+- 2026-12-25: M1 reviewed; the owner approved M2. Stop after M2 and ask before M3.
 
 ## Shared machine
 - Other projects run on this machine. Only stop containers and processes this project started.

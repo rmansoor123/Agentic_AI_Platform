@@ -1,6 +1,7 @@
 """Load SCN-BAKERY. Safe to repeat: it restores the scenario's records and re-registers the pack."""
 
 import asyncio
+import json
 import os
 from datetime import date, timedelta
 from pathlib import Path
@@ -58,9 +59,9 @@ async def records() -> None:
         )
     for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
         await c.execute(
-            "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority)"
-            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id,model_id) DO UPDATE SET provider=$3, tier=$4,"
-            " capabilities=$5, residency=$6, allowed_uses=$7, priority=$8",
+            "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id,model_id) DO UPDATE SET provider=$3, tier=$4,"
+            " capabilities=$5, residency=$6, allowed_uses=$7, priority=$8, fallback_groups=$9",
             ORG,
             m["model_id"],
             m["provider"],
@@ -69,12 +70,13 @@ async def records() -> None:
             m["residency"],
             m["allowed_uses"],
             m["priority"],
+            m.get("fallback_groups", []),
         )
     await c.close()
 
 
 async def pack() -> None:
-    async with httpx.AsyncClient(timeout=10) as c:
+    async with httpx.AsyncClient(timeout=60) as c:
         r = await c.post(
             os.environ["IDENTITY_URL"] + "/v1/dev/token", json={"org_id": ORG, "user_id": "usr_admin"}
         )
@@ -101,10 +103,41 @@ async def pack() -> None:
                 json={"name": name, "version": version, "template": path.read_text()},
             )
             r.raise_for_status()
+        knowledge = os.environ["KNOWLEDGE_URL"] + "/v1/collections"
+        for name, sensitivity in (
+            ("help-center", "public"),
+            ("support-runbooks", "internal"),
+            ("merchant-docs", "public"),
+        ):
+            body = {
+                "name": name,
+                "sensitivity": sensitivity,
+                "owner_team": "support-content",
+                "cost_center": "SC-20",
+            }
+            (await c.post(knowledge, json=body)).raise_for_status()
+
+            async def load(path: Path, name: str = name) -> None:
+                _, front, text = path.read_text().split("---\n", 2)
+                meta = yaml.safe_load(front)
+                form = {
+                    "doc_id": path.stem,
+                    "title": meta["title"],
+                    "effective_date": str(meta["effective_date"]),
+                    "metadata": json.dumps(meta["metadata"]),
+                }
+                r = await c.post(
+                    f"{knowledge}/{name}/documents",
+                    data=form,
+                    files={"file": (path.name, text.encode(), "text/markdown")},
+                )
+                r.raise_for_status()
+
+            await asyncio.gather(*(load(p) for p in Path(f"packs/merchant/knowledge/{name}").glob("*.md")))
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.2.0", "definition": yaml.safe_load(path.read_text())},
+                json={"semver": "0.3.0", "definition": yaml.safe_load(path.read_text())},
             )
             print(path.stem, r.raise_for_status().json())
         # Same agent with one provider throughout, for `make eval` comparisons.
@@ -119,7 +152,7 @@ async def pack() -> None:
                 "models": models,
             }
             r = await c.post(
-                registry + "/v1/agents/versions", json={"semver": "0.2.0", "definition": variant}
+                registry + "/v1/agents/versions", json={"semver": "0.3.0", "definition": variant}
             )
             r.raise_for_status()
 

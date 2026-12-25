@@ -5,3 +5,4 @@
 - {name: merchant-payments.get_deposit_status, risk_tier: T1, description: Status of the most recent deposit, properties: {}, output_fields: [business_date, amount_usd, status, hold_reason]}
 - {name: merchant-cases.create_support_case, risk_tier: T2, description: Open a support case, properties: {summary: {type: string, minLength: 5, maxLength: 2000}}, output_fields: [case_id, kind, status, expected_response]}
 - {name: merchant-cases.create_risk_case, risk_tier: T2, description: Open a case for the risk team, properties: {summary: {type: string, minLength: 5, maxLength: 2000}}, output_fields: [case_id, kind, status, expected_response]}
+- {name: knowledge.search_knowledge, risk_tier: T0, description: "Search help articles and runbooks. Use specific words, such as an error code or symptom", properties: {query: {type: string, minLength: 3, maxLength: 300}}, output_fields: [results]}

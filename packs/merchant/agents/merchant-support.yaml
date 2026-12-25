@@ -18,11 +18,11 @@ pattern:
     module: merchant_agents.support
     router: {model: small}
     branches:
-      device: {type: react, max_steps: 6, tools: [merchant-devices.get_device_health, merchant-devices.restart_device, merchant-devices.push_firmware_update, merchant-cases.create_support_case]}
+      device: {type: react, max_steps: 6, tools: [merchant-devices.get_device_health, merchant-devices.restart_device, merchant-devices.push_firmware_update, merchant-cases.create_support_case, knowledge.search_knowledge]}
       deposit: {type: workflow, steps: [check_status, policy_gate, create_case, explain, await_resolution]}
     merge: {model: mid}
 instructions:
-  prompts: {router: support-router@2, system: support-device@13, deposit_explainer: support-deposit@14.1}
+  prompts: {router: support-router@3, system: support-device@14, deposit_explainer: support-deposit@14.1}
   tone: brief, friendly, plain language
 context:
   budget_tokens: 8000
@@ -43,7 +43,7 @@ tools:
   - merchant-payments.get_deposit_status
   - merchant-cases.create_support_case
   - merchant-cases.create_risk_case
-  # knowledge.search_knowledge joins in M2 with knowledge-service (KNOW-F08)
+  - knowledge.search_knowledge
 models:
   router: {capability: classify, tier: small}
   default: {capability: tool_calling, tier: mid}

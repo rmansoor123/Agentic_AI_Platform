@@ -148,6 +148,7 @@ services:
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
       LITELLM_URL: http://litellm:4000
+      EMBEDDING_MODEL: text-embedding-3-small
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
     ports: ["127.0.0.1:${PORT_MODEL:-18007}:8000"]
     depends_on:
@@ -286,6 +287,27 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  knowledge-service:
+    <<: *service
+    mem_limit: 768m   # local reranker
+    command: ["uvicorn", "knowledge_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    networks: [default, tools]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      REGISTRY_URL: http://registry-service:8000
+      MODEL_URL: http://model-gateway:8000
+    ports: ["127.0.0.1:${PORT_KNOWLEDGE:-18011}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
+  knowledge:
+    <<: *service
+    command: ["uvicorn", "knowledge_mcp.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    networks: [tools]
+    environment: {KNOWLEDGE_URL: "http://knowledge-service:8000"}
+    healthcheck: *health
   mcp-gateway:
     <<: *service
     command: ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -360,6 +382,7 @@ services:
       IDENTITY_URL: http://identity-service:8000
       REGISTRY_URL: http://registry-service:8000
       CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
 networks:
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
 volumes:

@@ -26,11 +26,13 @@ from redis.asyncio import Redis
 from telemetry.redaction import redact
 from telemetry.setup import remote_trace, span
 
+from mcp_gateway.breaker import Breaker
 from mcp_gateway.idempotency import Idempotency
 
 db: TenantDB
 http: httpx.AsyncClient
 idem: Idempotency
+breaker: Breaker
 redis: Redis
 WRITE_TIERS = {"T2", "T3", "T4"}
 
@@ -181,6 +183,9 @@ async def run(
     if decision["outcome"] != "allow":
         return policy | {"outcome": "denied", "reasons": decision["reasons"]}
 
+    breaker_key = f"{claims.org_id}:{name}"
+    if await breaker.is_open(breaker_key):
+        return policy | {"outcome": "circuit_open"}
     if write:
         prior = await idem.begin(redis_key, digest([name, args]))
         if prior.status == "conflict":
@@ -191,7 +196,9 @@ async def run(
             return policy | prior.result | {"replayed": True}
     try:
         result: dict[str, Any] = {"outcome": "success", "result": await invoke(grant, args, token)}
+        await breaker.record(breaker_key, ok=True)
     except Exception:
+        await breaker.record(breaker_key, ok=False)
         # Unknown whether a write took effect: store the failure so the same key can never run it again.
         result = {"outcome": "upstream_error"}
     if write:
@@ -245,11 +252,11 @@ mcp_app = server.streamable_http_app(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db, http, idem, redis
+    global db, http, idem, breaker, redis
     db = await TenantDB.connect(env("DATABASE_URL"))
     http = httpx.AsyncClient(timeout=5)
     redis = Redis.from_url(env("REDIS_URL"), socket_timeout=2, socket_connect_timeout=2)
-    idem = Idempotency(redis)
+    idem, breaker = Idempotency(redis), Breaker(redis)
     async with mcp_app.router.lifespan_context(mcp_app):
         yield
     await redis.aclose()

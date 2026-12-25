@@ -86,7 +86,7 @@ async def confirmed_push(token, key):
 async def test_agent_sees_only_granted_tools():
     tools = await mcp(await agent_token(), lambda c: c.list_tools())
     names = {t.name for t in tools.tools}
-    assert PUSH in names and len(names) == 6 and not any("release" in n for n in names)
+    assert PUSH in names and len(names) == 7 and not any("release" in n for n in names)
 
 
 @pytest.mark.req("TOOL-F05")

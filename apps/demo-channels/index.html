@@ -59,6 +59,7 @@ const on={
     d.options.forEach((o,i)=>{const b=document.createElement('button');b.type='button';b.textContent=o.label;if(!i)b.className='primary';
       b.onclick=async()=>{row.remove();p.textContent='You chose: '+o.label;try{await api('/v1/confirmations/'+d.request_id,{option:o.id,session_id:session})}catch{fail()}};row.append(b)});
     c.append(h,p,row);log.scrollTop=log.scrollHeight;row.firstChild.focus()},
+  card:d=>add('note','Sources: '+d.citations.map(c=>`${c.title} (updated ${c.last_updated})`).join('; ')),
   handoff:()=>add('note','A person on our team has been given the details.'),
   done:d=>{const row=add('row');bubble=note=null;
     ['Helpful','Not helpful'].forEach((t,i)=>{const b=document.createElement('button');b.type='button';b.textContent=t;

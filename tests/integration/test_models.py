@@ -98,7 +98,7 @@ async def test_context_uses_pinned_prompt_branch_tools_and_is_logged(owner):
         "query": "acct 000123456789",
     }
     r = (await post(CONTEXT, "/v1/context:assemble", token, **body)).json()
-    assert not any("deposit" in t["name"] or "risk" in t["name"] for t in r["tools"]) and len(r["tools"]) == 4
+    assert not any("deposit" in t["name"] or "risk" in t["name"] for t in r["tools"]) and len(r["tools"]) == 5
     admin = await user_token("usr_admin", None)
     async with httpx.AsyncClient() as c:
         q = {"trace_id": trace, "step": "device.1"}
@@ -129,3 +129,22 @@ async def test_prompt_versions_are_immutable_and_pinned():
     assert (
         await post(CONTEXT, "/v1/prompts", await user_token(), name=name, version="2", template="b")
     ).status_code == 403
+
+
+@pytest.mark.req("GW-F04")
+async def test_provider_outage_falls_back_within_the_request(owner):
+    await owner.execute(
+        "INSERT INTO model_catalog (org_id, model_id, provider, tier, capabilities, residency, allowed_uses, priority)"
+        " VALUES ('org_demo', 'down-model', 'openai', 'mid', '{tool_calling}', '{US}', '{merchant_confidential}', 1)"
+    )
+    await owner.execute("UPDATE model_catalog SET status='off' WHERE model_id='gpt-4o-mini'")
+    try:
+        r, meta = await chat(await agent_token(), "Reply with the word ok.", "tool_calling", "mid")
+        assert r.status_code == 200, r.text
+        assert (
+            await owner.fetchval("SELECT model FROM cost_records WHERE run_id=$1", meta["run_id"])
+            == "qwen2.5-7b"
+        )
+    finally:
+        await owner.execute("DELETE FROM model_catalog WHERE model_id='down-model'")
+        await owner.execute("UPDATE model_catalog SET status='active' WHERE model_id='gpt-4o-mini'")
