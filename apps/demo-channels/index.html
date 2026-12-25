@@ -45,7 +45,7 @@ const add=(cls,text='')=>{const d=document.createElement('div');d.className=cls;
 const busy=b=>{$('send').disabled=b;if(!b)$('text').focus()};
 async function api(path,body){
   const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:JSON.stringify(body)});
-  const j=await r.json(); if(!r.ok) throw new Error(j.detail||'Request failed'); return j}
+  const j=await r.json(); if(!r.ok) throw Object.assign(new Error(j.detail||'Request failed'),{code:j.code}); return j}
 function fail(){add('note error','Support is unavailable right now. Please try again, or call the number on your statement.');busy(false)}
 async function start(){
   reader?.abort();token=session=null;last='0';log.textContent='';document.body.className=$('surface').value==='web_chat'?'web':'device';
@@ -75,7 +75,7 @@ async function listen(){
         if(f.event){last=f.id;on[f.event]?.(JSON.parse(f.data))}}}
   }catch{if(mine.signal.aborted)return;await new Promise(r=>setTimeout(r,1500))}}}
 $('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||$('send').disabled)return;$('text').value='';add('msg user',text);busy(true);
-  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch{fail()}};
+  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch(e){if(e.code==='POLICY_DENIED'){add('note',e.message);busy(false)}else fail()}};
 $('who').onchange=$('surface').onchange=start;start();
 </script>
 </body>

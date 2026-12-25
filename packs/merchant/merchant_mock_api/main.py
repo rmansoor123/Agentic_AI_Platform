@@ -1,5 +1,6 @@
 """Simulated merchant systems. Every query is scoped to the merchant named in the token."""
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,7 +9,7 @@ from typing import Annotated, Any, Literal
 from common.auth import Claims, claims_for, require_claims, tool_scope
 from common.config import env
 from common.errors import PlatformError
-from common.events import Publisher
+from common.events import Publisher, consume
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI
@@ -25,7 +26,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, events
     db, events = await TenantDB.connect(env("DATABASE_URL")), Publisher()
     await events.start()
+    listener = asyncio.create_task(consume("approvals.decided", "merchant-core", on_decision))
     yield
+    listener.cancel()
+    await asyncio.gather(listener, return_exceptions=True)
     await events.stop()
     await db.close()
 
@@ -108,6 +112,7 @@ async def deposit(claims: Annotated[Claims, tool("merchant-payments.get_deposit_
         "amount_usd": float(d["amount_usd"]),
         "status": d["status"],
         "hold_reason": d["hold_reason"],
+        "bank_last4": d["bank_last4"],
         "internal_risk_score": float(d["internal_risk_score"] or 0),
     }
 
@@ -142,22 +147,36 @@ async def resolve_case(case_id: str, claims: Caller) -> dict[str, str]:
     """Plays the risk team: closes the case, sends the held deposit, and announces it (dev only)."""
     if env("FIXTURES", "false") != "true" or "platform_admin" not in claims.roles or claims.actor:
         raise PlatformError("NOT_FOUND", "not found")
-    async with db.tx(claims.org_id) as conn:
+    if not await close_case(claims.org_id, case_id, release=True):
+        raise PlatformError("NOT_FOUND", "no such open risk case")
+    return {"case_id": case_id, "status": "resolved"}
+
+
+async def close_case(org_id: str, case_id: str, *, release: bool) -> bool:
+    async with db.tx(org_id) as conn:
         merchant = await conn.fetchval(
-            "UPDATE mock_cases SET status='resolved', updated_at=now() WHERE case_id=$1 AND kind='risk' RETURNING subtenant_id",
+            "UPDATE mock_cases SET status='resolved', updated_at=now() WHERE case_id=$1 AND kind='risk' AND status='open'"
+            " RETURNING subtenant_id",
             case_id,
         )
         if merchant is None:
-            raise PlatformError("NOT_FOUND", "no such risk case")
-        await conn.execute(
-            "UPDATE mock_deposits SET status='PAID', hold_reason=NULL, updated_at=now() WHERE subtenant_id=$1 AND status='HELD'",
-            merchant,
-        )
+            return False
+        if release:
+            await conn.execute(
+                "UPDATE mock_deposits SET status='PAID', hold_reason=NULL, updated_at=now() WHERE subtenant_id=$1 AND status='HELD'",
+                merchant,
+            )
     await events.publish("domain.events", {
-        "org_id": claims.org_id, "subtenant_id": merchant, "name": "risk_case_resolved", "key": case_id,
+        "org_id": org_id, "subtenant_id": merchant, "name": "risk_case_resolved", "key": case_id,
         "occurred_at": time.time(), "data": {"case_id": case_id},
     })  # fmt: skip
-    return {"case_id": case_id, "status": "resolved"}
+    return True
+
+
+async def on_decision(event: dict[str, Any]) -> None:
+    """The core system carries out what a reviewer decided. The agent never does."""
+    if event["queue"] == "risk-review" and event["action"] == "risk_hold_decision":
+        await close_case(event["org_id"], event["key"], release=event["decision"] == "approved")
 
 
 class Fixture(BaseModel):
@@ -201,8 +220,8 @@ async def fixture(f: Fixture, claims: Caller) -> dict[str, str]:
             f.update_fails,
         )
         await conn.execute(
-            "INSERT INTO mock_deposits (org_id, subtenant_id, business_date, amount_usd, status, hold_reason, internal_risk_score)"
-            " VALUES ($1,$2,current_date - 1,912.40,$3,$4,$5)",
+            "INSERT INTO mock_deposits (org_id, subtenant_id, business_date, amount_usd, status, hold_reason, internal_risk_score, bank_token, bank_last4)"
+            " VALUES ($1,$2,current_date - 1,912.40,$3,$4,$5,'tok_bank_eval','4321')",
             org,
             f.subtenant_id,
             f.deposit,

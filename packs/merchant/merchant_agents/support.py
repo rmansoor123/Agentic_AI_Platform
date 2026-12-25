@@ -198,7 +198,6 @@ async def deposit_check(state: State, ctx: AgentContext) -> dict[str, Any]:
             "deposit_text": "I couldn't check your deposit just now, so I'm passing this to our support team.",
         }
     info = out["result"]
-    info.pop("hold_reason", None)  # the reason goes to the risk team, never into a merchant-facing prompt
     return {"deposit_info": info}
 
 
@@ -211,7 +210,10 @@ async def deposit_case(state: State, ctx: AgentContext) -> dict[str, Any]:
             "escalated": True,
             "deposit_text": "Your deposit is under routine review. I'm passing this to our support team.",
         }
-    return {"escalated": True, "deposit_info": info | {"case_id": out["result"]["case_id"]}}
+    case = out["result"]["case_id"]
+    evidence = {"case": case, "business_date": info["business_date"], "amount_usd": info["amount_usd"]}
+    await ctx.request_approval("risk_hold_decision", key=case, summary=summary, evidence=evidence)
+    return {"escalated": True, "deposit_info": info | {"case_id": case}}
 
 
 async def deposit_explain(state: State, ctx: AgentContext) -> dict[str, Any]:
@@ -235,7 +237,12 @@ async def merge(state: State, ctx: AgentContext) -> dict[str, Any]:
     if unique:
         await ctx.emit("card", {"card_type": "info", "title": "Sources", "body": "", "citations": unique})
     text = "\n\n".join(t for t in (state.get("device_text"), state.get("deposit_text")) if t)
-    return {"answer": await ctx.guard_output(text)}
+    sources = [
+        *(m["content"] for m in state["loop"] if m["role"] == "tool"),
+        state.get("deposit_info", {}),
+        ctx.history,
+    ]
+    return {"answer": await ctx.guard_output(text, sources)}
 
 
 async def await_resolution(state: State, ctx: AgentContext) -> dict[str, Any]:

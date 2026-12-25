@@ -1,19 +1,21 @@
 """Policy decisions: asks OPA, records every answer. Any failure is an error, never an allow."""
 
+import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from common.auth import Claims, require_claims
+from common.auth import Claims, claims_for, require_claims
 from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from telemetry.redaction import redact
 
 db: TenantDB
@@ -38,6 +40,10 @@ async def ready() -> None:
 app = create_app("policy-service", ready=ready, lifespan=lifespan)
 
 
+def package(action: dict[str, Any]) -> str:
+    return "tools" if action.get("type") == "tool_call" else "access"
+
+
 class DecideRequest(BaseModel):
     subject: dict[str, Any]
     action: dict[str, Any]
@@ -53,12 +59,16 @@ class Decision(BaseModel):
 
 
 @app.post("/v1/decide")
-async def decide(body: DecideRequest, claims: Annotated[Claims, Depends(require_claims)]) -> Decision:
+async def decide(
+    body: DecideRequest,
+    claims: Annotated[Claims, Depends(claims_for("knowledge.search_knowledge", agents=True))],
+) -> Decision:
     if body.subject.get("org_id") != claims.org_id:
         raise PlatformError("FORBIDDEN", "subject belongs to another organization")
     try:
         r = await opa.post(
-            "/v1/data/platform/tools/decision", json={"input": body.model_dump(exclude={"trace_id"})}
+            f"/v1/data/platform/{package(body.action)}/decision",
+            json={"input": body.model_dump(exclude={"trace_id"})},
         )
         r.raise_for_status()
         result = r.json()["result"]
@@ -68,7 +78,7 @@ async def decide(body: DecideRequest, claims: Annotated[Claims, Depends(require_
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
             "INSERT INTO policy_decisions (org_id, decision_id, trace_id, subject, action, outcome, reasons,"
-            " policy_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            " policy_version, context) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             claims.org_id,
             decision.decision_id,
             body.trace_id,
@@ -77,5 +87,59 @@ async def decide(body: DecideRequest, claims: Annotated[Claims, Depends(require_
             decision.outcome,
             decision.reasons,
             decision.policy_version,
+            redact(json.dumps(body.context)),
         )
     return decision
+
+
+# A trial policy runs inside the live policy engine, so it may compute but not reach out or look around.
+FORBIDDEN = re.compile(r"\b(http\.send|net\.|opa\.|rego\.(parse|metadata)|data\.)")
+
+
+class Simulate(BaseModel):
+    rego: str = Field(max_length=100_000)
+    limit: int = Field(default=500, ge=1, le=2000)
+
+
+@app.post("/v1/simulate")
+async def simulate(body: Simulate, claims: Annotated[Claims, Depends(require_claims)]) -> dict[str, Any]:
+    """What would this policy have decided? Runs it on recorded decisions and returns only the differences (TRUST-F09)."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    found = re.search(r"^package platform\.(tools|access)\s*$", body.rego, re.M)
+    if found is None or FORBIDDEN.search(body.rego):
+        raise PlatformError(
+            "INVALID_REQUEST",
+            "start with package platform.tools or platform.access, and use no network or data calls",
+        )
+    kind, name = found[1], f"trial_{new_id('pdc').lower()}"
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT decision_id, subject, action, context, outcome FROM policy_decisions"
+            " WHERE context <> '{}' AND (action->>'type' = 'tool_call') = $1 ORDER BY created_at DESC LIMIT $2",
+            kind == "tools",
+            body.limit,
+        )
+    module = body.rego.replace(found[0], f"package {name}.{kind}", 1)
+    r = await opa.put(f"/v1/policies/{name}", content=module, headers={"Content-Type": "text/plain"})
+    if r.status_code != 200:
+        raise PlatformError("INVALID_REQUEST", "the policy does not compile")
+    gate = asyncio.Semaphore(20)
+
+    async def trial(row: Any) -> dict[str, Any] | None:
+        given = {k: json.loads(row[k]) for k in ("subject", "action", "context")}
+        async with gate:
+            out = (await opa.post(f"/v1/data/{name}/{kind}/decision", json={"input": given})).json()
+        now = out.get("result", {}).get("outcome", "deny")  # no answer means deny, as in production
+        if now == row["outcome"]:
+            return None
+        what = given["action"].get("tool") or given["action"]["type"]
+        return {"decision_id": row["decision_id"], "tool": what, "was": row["outcome"], "now": now}
+
+    try:
+        results = await asyncio.gather(*(trial(row) for row in rows))
+    except httpx.HTTPError as exc:
+        raise PlatformError("UNAVAILABLE", "the trial could not be completed") from exc
+    finally:
+        await opa.delete(f"/v1/policies/{name}")
+    return {"checked": len(rows), "changed": [x for x in results if x]}

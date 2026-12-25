@@ -1,6 +1,7 @@
 """Identity service. M0 is an auth stub: seeded users, real signed tokens. OIDC arrives in M3."""
 
 import hmac
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -54,6 +55,21 @@ async def dev_token(body: DevTokenRequest) -> TokenResponse:
         raise PlatformError("UNAUTHENTICATED", "unknown user or subtenant")
     claims = Claims(sub=body.user_id, org_id=body.org_id, subtenant_id=body.subtenant_id, roles=user["roles"])
     return TokenResponse(access_token=sign(claims, env("JWT_PRIVATE_KEY")))
+
+
+class StepUp(BaseModel):
+    code: str
+
+
+@app.post("/v1/dev/step-up")
+async def step_up(body: StepUp, claims: Annotated[Claims, Depends(require_claims)]) -> TokenResponse:
+    """Stand-in for a second factor (TRUST-F13): the demo code is 000000. Off unless AUTH_DEV_MODE=true."""
+    if env("AUTH_DEV_MODE", "false") != "true":
+        raise PlatformError("NOT_FOUND", "not found")
+    if claims.actor or body.code != "000000":
+        raise PlatformError("UNAUTHENTICATED", "that code is not right")
+    stronger = claims.model_copy(update={"step_up_at": int(time.time())})
+    return TokenResponse(access_token=sign(stronger, env("JWT_PRIVATE_KEY")))
 
 
 @app.get("/v1/me")

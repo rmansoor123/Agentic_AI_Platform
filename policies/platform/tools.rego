@@ -2,24 +2,33 @@ package platform.tools
 
 import rego.v1
 
-# Strictest outcome wins: deny, confirm, allow. Anything not matched is denied.
+# Strictest outcome wins: deny, approve, confirm, allow. Anything not matched is denied.
 default outcome := "deny"
 
-version := "platform@0.1.0"
+version := "platform@0.2.0"
 
 decision := {"outcome": outcome, "reasons": sort(reasons), "policy_version": version}
 
+outcome := "approve" if {
+	count(deny_reasons) == 0
+	count(approve_reasons) > 0
+}
+
 outcome := "confirm" if {
 	count(deny_reasons) == 0
+	count(approve_reasons) == 0
 	count(confirm_reasons) > 0
 }
 
 outcome := "allow" if {
 	count(deny_reasons) == 0
+	count(approve_reasons) == 0
 	count(confirm_reasons) == 0
 }
 
 reasons := deny_reasons if count(deny_reasons) > 0
+
+else := approve_reasons if count(approve_reasons) > 0
 
 else := confirm_reasons if count(confirm_reasons) > 0
 
@@ -39,7 +48,36 @@ deny_reasons contains "malformed_request" if not confirm_list_present
 
 confirm_list_present if is_array(input.context.require_confirm)
 
-deny_reasons contains "tier_T4_humans_only" if input.action.tool_tier == "T4"
+# T4 belongs to people. The one exception: the definition names a reviewer queue for this exact tool.
+deny_reasons contains "tier_T4_humans_only" if {
+	input.action.tool_tier == "T4"
+	not has_reviewers
+}
+
+has_reviewers if input.action.tool in input.context.require_approval
+
+approve_reasons contains "reviewer_approval_required" if {
+	has_reviewers
+	not approved
+}
+
+approved if input.context.approved == true
+
+# Limits on argument values, such as the largest refund, also carried by the grant.
+deny_reasons contains "argument_over_limit" if {
+	some name, most in input.context.max_arguments
+	not within(name, most)
+}
+
+within(name, most) if {
+	is_number(input.action.arguments[name])
+	input.action.arguments[name] <= most
+}
+
+confirm_reasons contains "step_up_required" if {
+	input.action.tool in input.context.require_step_up
+	not confirmed
+}
 
 # Generic daily limit, so no industry rule lives in core: the grant carries the number.
 deny_reasons contains "daily_limit" if {

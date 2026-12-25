@@ -47,3 +47,32 @@ test_each_missing_field_denied if {
 }
 
 test_limit_without_a_count_denied if tools.outcome == "deny" with input as req("T0", {"max_per_day": 3})
+
+test_t4_with_reviewers_needs_their_approval if {
+	tools.outcome == "approve" with input as req("T4", {"require_approval": ["s.t"], "confirmed": true})
+	tools.outcome == "allow" with input as req("T4", {"require_approval": ["s.t"], "approved": true})
+	tools.outcome == "deny" with input as req("T4", {"require_approval": ["other.tool"], "approved": true})
+}
+
+test_approval_outranks_confirmation if {
+	tools.outcome == "approve" with input as req("T3", {"require_approval": ["s.t"]})
+	tools.outcome == "confirm" with input as req("T3", {"require_approval": ["s.t"], "approved": true})
+}
+
+spend(n) := object.union(req("T0", {"max_arguments": {"amount": 50}}), {"action": {
+	"tool": "s.t",
+	"tool_tier": "T0",
+	"arguments": {"amount": n},
+}})
+
+test_argument_limits if {
+	tools.outcome == "allow" with input as spend(50)
+	tools.outcome == "deny" with input as spend(50.01)
+	tools.outcome == "deny" with input as spend("5")
+	tools.outcome == "deny" with input as req("T0", {"max_arguments": {"amount": 50}})
+}
+
+test_step_up_asks_first if {
+	d := tools.decision with input as req("T1", {"require_step_up": ["s.t"]})
+	d == {"outcome": "confirm", "reasons": ["step_up_required"], "policy_version": tools.version}
+}

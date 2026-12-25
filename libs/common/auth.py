@@ -28,6 +28,7 @@ class Claims(BaseModel):
     roles: list[str] = []
     scopes: list[str] = []
     actor: str | None = None  # agent identity acting for sub
+    step_up_at: int = 0  # when the person last proved again who they are
     jti: str = ""
     exp: int = 0
 

@@ -248,7 +248,9 @@ async def search(body: Search, claims: Caller, authorization: Auth) -> dict[str,
     token = authorization.split(" ", 1)[1]
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
     permitted = version["definition"].get("memory", {}).get("types", [])
-    types = [t for t in body.types or permitted if t in permitted]
+    types = await services.permitted(token, claims, "memory_read", body.types or permitted, permitted)
+    if not types:
+        return {"results": []}
     with span("retrieval", "memory"):
         [vector] = await embed([body.query], token)
         async with db.tx(claims.org_id) as conn:

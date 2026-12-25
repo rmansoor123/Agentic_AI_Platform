@@ -1,9 +1,11 @@
 """Service-to-service calls: forward the caller's token, turn failures into platform errors."""
 
+import asyncio
 from typing import Any
 
 import httpx
 
+from common.auth import Claims
 from common.config import env
 from common.errors import STATUS, PlatformError
 
@@ -37,6 +39,29 @@ class Services:
                 code, detail = "UPSTREAM_ERROR", f"{service.lower()} returned {r.status_code}"
             raise PlatformError(code if code in STATUS else "UPSTREAM_ERROR", detail)
         return r.json()
+
+    async def permitted(
+        self, token: str, claims: Claims, kind: str, items: list[str], allowed: list[str]
+    ) -> list[str]:
+        """The items policy-service lets this agent read or use (TRUST-F08). No answer is an error."""
+        subject = {
+            "org_id": claims.org_id, "subtenant_id": claims.subtenant_id, "agent_version_id": claims.actor,
+            "on_behalf_of": {"user_id": claims.sub, "roles": claims.roles},
+        }  # fmt: skip
+
+        async def ok(some: list[str]) -> bool:
+            body = {
+                "subject": subject,
+                "action": {"type": kind, "items": some},
+                "context": {"permitted": allowed},
+            }
+            return bool((await self.call("POST", "POLICY", "/v1/decide", token, body))["outcome"] == "allow")
+
+        if not items or await ok(items):
+            return items
+        # Something in the list is refused. Decide one by one, so the rest is still answered.
+        each = await asyncio.gather(*(ok([i]) for i in items)) if len(items) > 1 else [False]
+        return [i for i, good in zip(items, each, strict=True) if good]
 
     async def exchange(self, token: str, **body: str) -> str:
         """Trade a token for a narrower one: agent_version_id=... or tool=... (TOOL-F03)."""

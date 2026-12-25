@@ -141,19 +141,30 @@ async def ingest(
         )
     except Exception as exc:
         raise PlatformError("INVALID_REQUEST", "the document or its metadata could not be read") from exc
+    screened = await services.call("POST", "GUARDRAIL", "/v1/check", authorization.split(" ", 1)[1], {
+        "checkpoint": "ingest", "agent_version_id": "admin", "org_id": claims.org_id,
+        "content": {"data": [title, *(p for p in content.split("\n\n") if p.strip())]},
+        "context": {"language": meta.get("language", "en")},
+    })  # fmt: skip
+    suspect = screened["action"] == "block"
     digest = hashlib.sha256(json.dumps([title, content]).encode()).hexdigest()
     async with db.tx(claims.org_id) as conn:
         version = await conn.fetchval("SELECT active_version FROM collections WHERE name=$1", name)
         if version is None:
             raise PlatformError("NOT_FOUND", "no such collection")
-        old = await conn.fetchval(
-            "SELECT content_hash FROM documents WHERE collection=$1 AND doc_id=$2", name, doc_id
+        before = await conn.fetchrow(
+            "SELECT content_hash, reviewed_by FROM documents WHERE collection=$1 AND doc_id=$2", name, doc_id
         )
+        old, reviewer = (before["content_hash"], before["reviewed_by"]) if before else (None, None)
+        if old != digest:
+            reviewer = None  # a release covers the exact text that was reviewed
+        suspect = suspect and reviewer is None
         roles = [r for r in allowed_roles.split(",") if r]
         await conn.execute(
             "INSERT INTO documents (org_id, collection, doc_id, title, source_uri, content, content_hash, metadata, status, effective_date,"
-            " allowed_roles, subtenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (org_id, collection, doc_id) DO UPDATE SET"
-            " title=$4, source_uri=$5, content=$6, content_hash=$7, metadata=$8, status=$9, effective_date=$10, allowed_roles=$11, subtenant_id=$12, updated_at=now()",
+            " allowed_roles, subtenant_id, quarantined, quarantine_findings, reviewed_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (org_id, collection, doc_id) DO UPDATE SET"
+            " title=$4, source_uri=$5, content=$6, content_hash=$7, metadata=$8, status=$9, effective_date=$10, allowed_roles=$11, subtenant_id=$12,"
+            " quarantined=$13, quarantine_findings=$14, reviewed_by=$15, updated_at=now()",
             claims.org_id,
             name,
             doc_id,
@@ -166,13 +177,41 @@ async def ingest(
             effective_date,
             roles,
             subtenant_id,
+            suspect,
+            json.dumps(screened["findings"]) if suspect else None,
+            reviewer,
         )
         count = 0
         if old != digest:
             count = await index(
                 conn, claims.org_id, name, doc_id, title, content, version, authorization.split(" ", 1)[1]
             )
-    return {"doc_id": doc_id, "chunks_indexed": count}
+    return {"doc_id": doc_id, "chunks_indexed": count, "quarantined": suspect}
+
+
+@app.get("/v1/quarantine")
+async def quarantine(claims: Admin) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT collection, doc_id, title, content, quarantine_findings, updated_at FROM documents WHERE quarantined"
+        )
+    return [dict(r) | {"quarantine_findings": json.loads(r["quarantine_findings"])} for r in rows]
+
+
+@app.post("/v1/collections/{name}/documents/{doc_id}:release")
+async def release(name: str, doc_id: str, claims: Admin) -> dict[str, str]:
+    """A person read it and found it harmless. Changing the text later puts it through the check again."""
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE documents SET quarantined=false, reviewed_by=$3, updated_at=now()"
+            " WHERE collection=$1 AND doc_id=$2 AND quarantined RETURNING 1",
+            name,
+            doc_id,
+            claims.sub,
+        )
+    if not done:
+        raise PlatformError("NOT_FOUND", "no such quarantined document")
+    return {"doc_id": doc_id, "status": "released"}
 
 
 @app.post("/v1/collections/{name}:reindex")
@@ -214,7 +253,7 @@ SQL = """
 WITH allowed AS (
   SELECT c.*, d.title, d.source_uri, d.effective_date FROM chunks c
   JOIN documents d USING (org_id, collection, doc_id) JOIN collections k ON (k.org_id, k.name) = (c.org_id, c.collection)
-  WHERE c.collection = ANY($1) AND c.index_version = coalesce($2, k.active_version) AND d.status = $3
+  WHERE c.collection = ANY($1) AND c.index_version = coalesce($2, k.active_version) AND d.status = $3 AND NOT d.quarantined
     AND (d.allowed_roles = '{}' OR d.allowed_roles && $4) AND (d.subtenant_id IS NULL OR d.subtenant_id = $5)
     AND NOT EXISTS (SELECT 1 FROM jsonb_each_text($6::jsonb) f WHERE d.metadata ? f.key AND d.metadata ->> f.key <> f.value)
 ), by_vector AS (
@@ -249,7 +288,11 @@ async def search(
         filters = dict(body.filters)
     else:
         raise PlatformError("FORBIDDEN", "search is available to agents and administrators")
-    names = [c for c in body.collections or permitted if c in permitted]
+    names = body.collections or permitted
+    if claims.actor:
+        names = await services.permitted(token, claims, "knowledge_read", names, permitted)
+        if not names:
+            return {"results": []}
     status = filters.pop("status", "current")
     with span("retrieval", "knowledge", **{"collections": names, "query": body.query}) as s:
         vectors, _ = await embed([body.query], token)

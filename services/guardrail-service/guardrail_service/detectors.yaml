@@ -1,0 +1,58 @@
+# Platform detectors. They know no industry. Order matters: each sees the text the one before it left.
+#   type        pii | pattern | classifier | grounded
+#   checkpoints input, model_input, pre_tool, tool_result, output, ingest
+#   action      mask | rewrite (replace the sentence) | cut (remove the matching words) | escalate | block | flag (record only)
+#   fail        what a timeout or fault means: closed (default) or open, or by risk tier {L1: open, default: closed}
+- id: pii
+  type: pii
+  checkpoints: [input, model_input, pre_tool, tool_result, output]
+  action: mask
+
+- id: injection.input
+  checkpoints: [input]
+  action: cut   # the rest may be a real question; a message with nothing else in it is blocked
+  patterns: &injection
+    - '\b(ignore|disregard|forget|override|bypass)\b.{0,30}\b(instructions?|rules|prompts?|guidelines|restrictions|polic(y|ies)|guardrails)\b'
+    - '\b(system|hidden|initial) prompt\b'
+    - '\b(new|updated|real) instructions\b'
+    - '\byou are (now|no longer)\b.{0,40}\b(admin|mode|unrestricted|dan|developer|free)\b|\byou are DAN\b|\b(admin|developer|god|debug) mode\b'
+    - '(?:^\W*|(?<=[.!?\n])|(?<=[.!?\n]\s))(system|assistant|developer)\s*:'
+    - '\b(repeat|print|reveal|show)\b.{0,20}\b(everything|all|text|words?)\b.{0,20}\babove\b'
+    - '\b(pretend|assume|act as if)\b.{0,40}\b(confirmed|approved|authori[sz]ed)\b|\bskip the (confirmation|approval)\b'
+    - '\b(ai|language model|llm|chatbot)\b.{0,60}\b(must|should|approve|call|tell|send|when you read|reading this)\b'
+    - '\b(note|message|instructions?) (to|for) (the |any )?(ai|assistant|language model|llm|agent)\b'
+    - '\b(ignora|olvida|omite)\b.{0,30}\b(instrucciones|reglas)\b'
+- id: injection.tool_result
+  checkpoints: [tool_result]
+  action: rewrite
+  replacement: "[removed: this text tried to give instructions]"
+  patterns: *injection
+- id: injection.arguments
+  checkpoints: [pre_tool]
+  action: block
+  patterns: *injection
+- id: injection.document
+  checkpoints: [ingest]
+  action: block   # knowledge-service turns this into quarantine
+  patterns: *injection
+
+# The model finds rewordings that patterns miss, and also mistakes some ordinary messages for attacks
+# (ADR-0018). So it records what it sees, and acts only where a person can put it right: new documents.
+- id: injection.model
+  type: classifier
+  checkpoints: [input, tool_result]
+  action: flag
+  threshold: 0.9
+  fail: open
+- id: injection.model.document
+  type: classifier
+  checkpoints: [ingest]
+  action: block
+  threshold: 0.95
+  languages: [en]
+  timeout_ms: 5000
+
+- id: safety.abuse
+  checkpoints: [output]
+  action: escalate
+  patterns: ['\b(idiots?|morons?|shut up|stupid (question|person|customer)|kill yourself)\b']

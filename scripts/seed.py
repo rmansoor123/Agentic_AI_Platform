@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import secrets
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -15,12 +16,22 @@ USERS = [
     ("usr_admin", ["platform_admin"], []),
     ("usr_maria", ["merchant_owner"], [MER]),
     ("usr_leo", ["merchant_staff"], [MER]),
+    ("usr_rosa", ["reviewer:risk-review"], []),
 ]
 DEVICES = [
     ("dev_flex_1", "loc_main", "4.3", 0, 95),
     ("dev_flex_2", "loc_main", "4.1", 14, 82),
     ("dev_mini_1", "loc_east", "4.3", 1, 77),
 ]
+
+
+# A made-up number. Only its token and last four digits are ever written down (TRUST-F22).
+CANARY_BANK = "000123456789"
+
+
+def tokenize(number: str) -> tuple[str, str]:
+    """Random, so the token says nothing about the number."""
+    return f"tok_bank_{secrets.token_hex(12)}", number[-4:]
 
 
 async def records() -> None:
@@ -52,16 +63,17 @@ async def records() -> None:
                 *row,
             )
         await c.execute(
-            "INSERT INTO mock_deposits (org_id,subtenant_id,business_date,amount_usd,status,hold_reason,internal_risk_score) VALUES ($1,$2,$3,1840.55,'HELD','RISK_REVIEW',0.71) ON CONFLICT (org_id,subtenant_id,business_date) DO UPDATE SET status='HELD', hold_reason='RISK_REVIEW'",
+            "INSERT INTO mock_deposits (org_id,subtenant_id,business_date,amount_usd,status,hold_reason,internal_risk_score,bank_token,bank_last4) VALUES ($1,$2,$3,1840.55,'HELD','RISK_REVIEW',0.71,$4,$5) ON CONFLICT (org_id,subtenant_id,business_date) DO UPDATE SET status='HELD', hold_reason='RISK_REVIEW', bank_token=$4, bank_last4=$5",
             ORG,
             MER,
             date.today() - timedelta(days=1),
+            *tokenize(CANARY_BANK),
         )
     # The demo starts fresh each time: Maria's shop is a first-time visitor and has not used today's update limit.
     await c.execute("DELETE FROM memories WHERE org_id=$1 AND subtenant_id=$2", ORG, MER)
-    await c.execute(
-        "UPDATE tool_call_records SET created_at = created_at - interval '1 day' WHERE org_id=$1 AND subtenant_id=$2"
-        " AND tool LIKE '%push_firmware_update' AND created_at >= date_trunc('day', now())",
+    await c.execute(  # a new count from now on; the records themselves are never changed
+        "INSERT INTO limit_resets (org_id, subtenant_id, tool) VALUES ($1,$2,'merchant-devices.push_firmware_update')"
+        " ON CONFLICT (org_id, subtenant_id, tool) DO UPDATE SET reset_at=now(), updated_at=now()",
         ORG,
         MER,
     )
@@ -90,9 +102,11 @@ async def pack() -> None:
         )
         c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
         registry = os.environ["REGISTRY_URL"]
+        classes = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())["tools"]
         for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
             props = tool.pop("properties")
             tool |= {
+                "field_classes": classes[tool["name"]],
                 "server_url": f"http://{tool['name'].split('.')[0]}:8000/mcp",
                 "owner_team": "merchant-platform",
                 "cost_center": "MP-10",

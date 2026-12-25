@@ -1,4 +1,5 @@
-# Rule pack for guardrail-service. Patterns are case-insensitive and matched per sentence.
+# Detectors this pack adds; the options are described in guardrail-service detectors.yaml.
+# Patterns are case-insensitive and matched per sentence. The default type is pattern and the default action rewrite.
 - id: rule.no_fund_promise
   checkpoint: output
   patterns:
@@ -9,3 +10,12 @@
   checkpoint: output
   patterns: ['\brisk scores?\b', '\bfraud\b', '\brisk_review\b']
   replacement: "Your deposit is under routine review. We'll text you when it's resolved."
+- id: scope.professional_advice
+  checkpoint: output
+  patterns: ['\b(legal|tax|investment) advice\b', '\byou should (sue|take out a loan|declare|deduct)\b']
+  replacement: "I can't advise on that, but I can help with your card readers and deposits."
+- id: grounded.facts   # an amount or case number that no tool or article supplied
+  type: grounded
+  checkpoint: output
+  facts: ['\$\s?\d[\d,]*(?:\.\d+)?', '\bCASE-[A-Z0-9]{6,}\b']
+  replacement: "I couldn't confirm one detail, so our support team will check it."

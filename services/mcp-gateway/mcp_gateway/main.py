@@ -30,6 +30,7 @@ from telemetry.setup import remote_trace, span
 
 from mcp_gateway.breaker import Breaker
 from mcp_gateway.idempotency import Idempotency
+from mcp_gateway.visible import visible
 
 db: TenantDB
 http: httpx.AsyncClient
@@ -100,6 +101,25 @@ async def invoke(grant: dict[str, Any], args: dict[str, Any], token: str) -> dic
     return {k: v for k, v in result.structured_content.items() if k in grant["output_fields"]}
 
 
+async def guard(
+    checkpoint: str,
+    data: dict[str, Any],
+    claims: Claims,
+    token: str,
+    version: dict[str, Any],
+    trace_id: str | None,
+) -> dict[str, Any] | None:
+    """The screened data, or None if it must not pass. An unreachable guardrail raises, so nothing passes unchecked."""
+    r = await api(
+        "POST", "GUARDRAIL_URL", "/v1/check", token,
+        {
+            "checkpoint": checkpoint, "agent_version_id": claims.actor, "trace_id": trace_id, "org_id": claims.org_id,
+            "content": {"data": data}, "context": {"risk_tier": version["risk_tier"]},
+        },
+    )  # fmt: skip
+    return None if r["action"] in ("block", "escalate") else r["content"]["data"]
+
+
 async def too_many(claims: Claims, tool: str, limit: int) -> bool:
     """Per agent across all merchants, and per tool for one merchant (TOOL-F09)."""
     minute = int(time.time() // 60)
@@ -142,24 +162,35 @@ async def run(
     ]
     if errors:
         return {"outcome": "invalid_arguments", "errors": errors}
+    if args:  # before the action is fingerprinted, so a confirmation covers exactly what will run
+        screened = await guard("pre_tool", args, claims, token, version, meta.get("trace_id"))
+        if screened is None:
+            return {"outcome": "denied", "reasons": ["guardrail_blocked"]}
+        args = screened
     write, key = grant["risk_tier"] in WRITE_TIERS, meta.get("idempotency_key")
     if write and not key:
         return {"outcome": "invalid_arguments", "errors": ["_meta/idempotency_key: required for this tool"]}
 
     action_hash = digest([claims.actor, claims.subtenant_id, name, args, key])
-    confirmed = False
+    confirmed = approved = False
     if approval_id := meta.get("confirmation_id"):
         a = await api("GET", "APPROVAL_URL", f"/v1/requests/{approval_id}", token)
         if a["action_hash"] != action_hash:
             return {"outcome": "denied", "reasons": ["confirmation_is_for_another_action"]}
         if a["status"] == "rejected":
             return {"outcome": "denied", "reasons": ["user_declined"]}
-        confirmed = a["status"] == "approved" and a["live"]
+        granted = a["status"] == "approved" and a["live"]
+        confirmed, approved = granted and a["type"] == "confirm", granted and a["type"] == "approve"
     limit = grant["constraints"].get("max_per_merchant_per_day", grant["constraints"].get("max_per_day"))
+    hitl = version["definition"].get("hitl", {})
     context: dict[str, Any] = {
         "grants": [g["name"] for g in version["grants"]],
         "confirmed": confirmed,
-        "require_confirm": version["definition"].get("hitl", {}).get("confirm", []),
+        "approved": approved,
+        "require_confirm": hitl.get("confirm", []),
+        "require_approval": [a["action"] for a in hitl.get("approve", [])],
+        "require_step_up": hitl.get("step_up", []),
+        "max_arguments": grant["constraints"].get("max_arguments", {}),
     }
     redis_key = f"idem:{claims.org_id}:{claims.subtenant_id}:{claims.actor}:{name}:{key}"
     if limit is not None:
@@ -168,7 +199,8 @@ async def run(
             context["calls_today"] = await conn.fetchval(
                 "SELECT count(DISTINCT idempotency_key) FROM tool_call_records WHERE tool=$1"
                 " AND subtenant_id IS NOT DISTINCT FROM $2 AND idempotency_key IS DISTINCT FROM $3"
-                " AND result_status IN ('success','upstream_error') AND created_at >= date_trunc('day', now())",
+                " AND result_status IN ('success','upstream_error') AND created_at >= greatest(date_trunc('day', now()),"
+                " (SELECT reset_at FROM limit_resets WHERE tool=$1 AND subtenant_id=$2))",
                 name,
                 claims.subtenant_id,
                 key,
@@ -194,21 +226,24 @@ async def run(
         },
     )
     policy = {"policy": decision["outcome"]}
-    if decision["outcome"] == "confirm":
+    if decision["outcome"] in ("confirm", "approve"):
         a = await api(
             "POST",
             "APPROVAL_URL",
             "/v1/requests",
             token,
             {
+                "type": decision["outcome"],
                 "tool": name,
                 "action_hash": action_hash,
+                "subject_key": action_hash if decision["outcome"] == "approve" else None,
+                "step_up": "step_up_required" in decision["reasons"],
                 "summary": grant["description"],
                 "trace_id": meta.get("trace_id"),
             },
         )
         return policy | {
-            "outcome": "confirmation_required",
+            "outcome": "confirmation_required" if decision["outcome"] == "confirm" else "approval_required",
             "request_id": a["request_id"],
             "summary": a["summary"],
             "expires_at": a["deadline"],
@@ -230,12 +265,29 @@ async def run(
         if prior.status == "done" and prior.result is not None:
             return policy | prior.result | {"replayed": True}
     try:
-        result: dict[str, Any] = {"outcome": "success", "result": await invoke(grant, args, tool_token)}
+        raw = await invoke(grant, args, tool_token)
         await breaker.record(breaker_key, ok=True)
     except Exception:
         await breaker.record(breaker_key, ok=False)
         # Unknown whether a write took effect: store the failure so the same key can never run it again.
-        result = {"outcome": "upstream_error"}
+        result: dict[str, Any] = {"outcome": "upstream_error"}
+    else:
+        cleared = {"public", *version["definition"]["risk"]["data_classes"]}
+        try:
+            seen = await guard(
+                "tool_result",
+                visible(raw, grant["field_classes"], cleared),
+                claims,
+                token,
+                version,
+                meta.get("trace_id"),
+            )
+        except PlatformError:
+            seen = None
+        # The action happened, so this is not a failure to retry; the agent just may not read the answer.
+        result = (
+            {"outcome": "success", "result": seen} if seen is not None else {"outcome": "result_withheld"}
+        )
     if write:
         await idem.finish(redis_key, digest([name, args]), result)
     return policy | result

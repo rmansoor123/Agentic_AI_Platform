@@ -175,6 +175,16 @@ class AgentContext:
         self.attempts.append({"tool": name, "outcome": out["outcome"], "signature": signature})
         return out
 
+    async def request_approval(
+        self, action: str, *, key: str, summary: str, evidence: dict[str, Any]
+    ) -> None:
+        """Ask the reviewers named in hitl.approve. Once per key; the run then waits for the business event."""
+        body = {
+            "type": "approve", "tool": action, "subject_key": key, "summary": summary, "evidence": evidence,
+            "trace_id": self.envelope.trace_id,
+        }  # fmt: skip
+        await self._retry("APPROVAL", "/v1/requests", body)
+
     async def notify(self, channel: str, text: str, *, key: str) -> str:
         """Message the user outside the conversation. Screened first; the key makes a repeat harmless."""
         text = await self.guard_output(text)
@@ -193,7 +203,13 @@ class AgentContext:
             raise ValueError("gateway returned no structured outcome")
         return out
 
-    async def guard_output(self, text: str) -> str:
+    async def guard_output(self, text: str, sources: list[Any] | None = None) -> str:
+        """sources: everything the answer may take facts from. When given, unsupported facts are replaced."""
+        context: dict[str, Any] = {"risk_tier": self.definition.get("risk", {}).get("tier")}
+        if sources is not None:
+            context["sources"] = [
+                json.dumps(s) for s in [*sources, self.envelope.content.text, *self.recalled]
+            ]
         try:
             r = await self._services.call(
                 "POST",
@@ -206,6 +222,7 @@ class AgentContext:
                     "trace_id": self.envelope.trace_id,
                     "org_id": self.claims.org_id,
                     "content": {"text": text},
+                    "context": context,
                 },
             )
         except PlatformError as exc:

@@ -107,6 +107,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       OPA_URL: http://opa:8181
+    ports: ["127.0.0.1:${PORT_POLICY:-18003}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
@@ -115,15 +116,29 @@ services:
     command: ["uvicorn", "approval_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      REGISTRY_URL: http://registry-service:8000
+      KAFKA_BROKERS: redpanda:9092
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_APPROVAL:-18004}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
+    healthcheck: *health
+  audit-service:
+    <<: *service
+    command: ["uvicorn", "audit_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+    ports: ["127.0.0.1:${PORT_AUDIT:-18013}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
     healthcheck: *health
   guardrail-service:
     <<: *service
-    mem_limit: 512m   # loads a small language model
+    mem_limit: 1800m   # PII language model and the injection classifier
     command: ["uvicorn", "guardrail_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
@@ -154,6 +169,7 @@ services:
     command: ["uvicorn", "model_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      POLICY_URL: http://policy-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0
@@ -358,6 +374,7 @@ services:
     command: ["uvicorn", "memory_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      POLICY_URL: http://policy-service:8000
       SERVICE_KEY: ${SVC_KEY_MEMORY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
@@ -377,9 +394,11 @@ services:
     networks: [default, tools]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      POLICY_URL: http://policy-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
       MODEL_URL: http://model-gateway:8000
     ports: ["127.0.0.1:${PORT_KNOWLEDGE:-18011}:8000"]
     depends_on:
@@ -402,6 +421,7 @@ services:
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0
       REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
       POLICY_URL: http://policy-service:8000
       APPROVAL_URL: http://approval-service:8000
     ports: ["127.0.0.1:${PORT_MCP:-18005}:8000"]

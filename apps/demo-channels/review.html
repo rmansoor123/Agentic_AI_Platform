@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Risk review queue</title>
+<style>
+:root{--ink:#1a1a1a;--soft:#5b625e;--line:#d5dad7;--go:#1f6b4a;--stop:#8a2f2f}
+*{box-sizing:border-box}
+body{margin:0;background:#eef0ef;color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 16px}
+h1{font-size:24px;margin:0 0 4px}
+p{margin:0 0 8px}.soft{color:var(--soft)}
+article{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px 0}
+h2{font-size:18px;margin:0 0 8px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:8px 0 16px}
+dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
+label{display:block;margin-bottom:12px}
+input{display:block;width:100%;padding:8px;font:inherit;border:1px solid var(--line);border-radius:6px;margin-top:4px}
+button{font:inherit;padding:8px 16px;border-radius:6px;border:1px solid var(--go);background:var(--go);color:#fff;cursor:pointer;margin-right:8px}
+button.no{background:#fff;color:var(--stop);border-color:var(--stop)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #7fb79c;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Risk review queue</h1>
+<p class="soft">Signed in as Rosa, risk reviewer. Agents can ask for a decision here but can never make one.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<div id="list"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id), shown=new Map(); let token='';
+const el=(tag,text,cls)=>{const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e};
+async function api(path,body){
+  const r=await fetch(path,{method:body?'POST':'GET',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw Object.assign(new Error(j.detail||'Request failed'),{status:r.status}); return j}
+async function signIn(){token=(await api('/v1/dev/token',{org_id:'org_demo',user_id:'usr_rosa'})).access_token}
+function card(r){
+  const a=el('article'), facts=el('dl'), label=el('label','Note for the record (optional)'), note=el('input'), msg=el('p','','soft');
+  a.append(el('h2',r.summary));
+  for(const [k,v] of Object.entries({...r.evidence,merchant:r.subtenant_id,decide_by:new Date(r.deadline).toLocaleString()}))
+    facts.append(el('dt',k.replaceAll('_',' ')),el('dd',String(v)));
+  note.maxLength=500; label.append(note);
+  const buttons=[['Release the deposit','approved',''],['Keep it on hold','rejected','no']].map(([text,decision,cls])=>{
+    const b=el('button',text,cls);
+    b.onclick=async()=>{buttons.forEach(x=>x.disabled=true);
+      try{await api('/v1/reviews/'+r.request_id,{decision,note:note.value||null});shown.delete(r.request_id);
+        a.replaceChildren(el('p',(decision==='approved'?'Released. ':'Kept on hold. ')+'The merchant will get a text message.'))}
+      catch(e){msg.textContent=e.message;buttons.forEach(x=>x.disabled=false)}};
+    return b});
+  a.append(facts,label,...buttons,msg); return a}
+async function refresh(){
+  try{
+    if(!token) await signIn();
+    const rows=await api('/v1/reviews/risk-review');
+    for(const r of [...rows].reverse()) if(!shown.has(r.request_id)){const c=card(r);shown.set(r.request_id,c);$('list').prepend(c)}
+    for(const [id,c] of shown) if(!rows.some(r=>r.request_id===id)){c.remove();shown.delete(id)}
+    $('state').textContent=rows.length?rows.length+' waiting for a decision':'Nothing is waiting for a decision.';
+  }catch(e){if(e.status===401)token='';$('state').textContent='The queue could not be loaded. Trying again.'}
+  setTimeout(refresh,3000)}
+refresh();
+</script>
+</body>
+</html>

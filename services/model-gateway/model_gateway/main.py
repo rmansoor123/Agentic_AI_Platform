@@ -228,8 +228,8 @@ async def chat(
     token, hints = authorization.split(" ", 1)[1], body.metadata
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
     definition = version["definition"]
-    wanted = {"capability": hints.capability, "tier": hints.tier}
-    if wanted not in [m for m in definition["models"].values() if isinstance(m, dict)]:
+    named = [f"{m['capability']}/{m['tier']}" for m in definition["models"].values() if isinstance(m, dict)]
+    if not await services.permitted(token, claims, "model_call", [f"{hints.capability}/{hints.tier}"], named):
         raise PlatformError("FORBIDDEN", "the agent definition does not allow this capability and tier")
     models = definition["models"]
     async with db.tx(claims.org_id) as conn:
@@ -253,7 +253,7 @@ async def chat(
     async def clean(m: dict[str, Any]) -> dict[str, Any]:
         if m["role"] == "system" or not isinstance(m.get("content"), str) or not m["content"]:
             return m
-        return m | {"content": await screen("input", m["content"], claims, token, hints.trace_id)}
+        return m | {"content": await screen("model_input", m["content"], claims, token, hints.trace_id)}
 
     messages = await asyncio.gather(*(clean(m) for m in body.messages))
     payload = body.model_dump(exclude={"metadata", "messages"}, exclude_none=True) | {"messages": messages}

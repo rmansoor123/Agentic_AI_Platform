@@ -47,7 +47,7 @@ KNOW-F06,P0,M2,tested,tests/integration/test_knowledge.py::test_restricted_text_
 KNOW-F07,P0,M2,tested,tests/integration/test_knowledge.py::test_exact_code_comes_first_with_a_citation
 KNOW-F08,P0,M2,tested,tests/integration/test_knowledge.py::test_agent_answers_from_a_cited_article
 KNOW-F09,P2,M4,not-started,
-KNOW-F10,P1,M3,not-started,
+KNOW-F10,P1,M3,tested,tests/integration/test_injection.py::test_a_poisoned_article_waits_for_a_person
 KNOW-F11,P0,M4,not-started,
 KNOW-N01,P1,M9,not-started,
 GW-F01,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
@@ -66,8 +66,8 @@ TOOL-F01,P0,M1,tested,tests/integration/test_tools.py::test_other_services_canno
 TOOL-F02,P0,M1,tested,tests/integration/test_tools.py::test_agent_sees_only_granted_tools
 TOOL-F03,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
 TOOL-F04,P0,M1,tested,tests/integration/test_tools.py::test_bad_arguments_never_reach_policy_or_the_server
-TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
-TOOL-F06,P0,M3,not-started,
+TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_decisions.py::test_releasing_a_hold_is_impossible_for_an_agent tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
+TOOL-F06,P0,M3,tested,tests/integration/test_injection.py::test_the_agent_sees_neither_internal_fields_nor_bank_numbers tests/unit/test_guardrails.py::test_fields_above_the_agents_clearance_are_dropped
 TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads
 TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repeated_failures_only
 TOOL-F09,P1,M3,tested,tests/integration/test_trust.py::test_a_runaway_loop_is_throttled
@@ -81,22 +81,22 @@ TOOL-N01,P1,M9,not-started,
 TRUST-F01,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere
 TRUST-F02,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
 TRUST-F03,P0,M3,tested,tests/integration/test_trust.py::test_expired_tokens_are_rejected_by_every_gateway
-TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers
-TRUST-F05,P0,M3,not-started,
-TRUST-F06,P0,M3,not-started,
-TRUST-F07,P0,M3,not-started,
-TRUST-F08,P0,"M1 (tools), M3 (all)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded
-TRUST-F09,P1,M3,not-started,
-TRUST-F10,P0,M3,not-started,
-TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_bakery.py::test_maria_end_to_end tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
+TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers
+TRUST-F05,P0,M3,tested,tests/unit/test_guardrails.py::test_the_classifier_flags_people_and_stops_documents tests/unit/test_guardrails.py::test_a_new_detector_is_configuration_only tests/unit/test_guardrails.py::test_facts_must_come_from_a_source
+TRUST-F06,P0,M3,tested,tests/unit/test_guardrails.py::test_every_action
+TRUST-F07,P0,M3,tested,tests/unit/test_guardrails.py::test_a_slow_detector_blocks_or_passes_as_configured
+TRUST-F08,P0,"M1 (tools), M3 (all)",tested,tests/integration/test_decisions.py::test_every_kind_of_access_is_decided_and_recorded tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded
+TRUST-F09,P1,M3,tested,tests/integration/test_decisions.py::test_a_new_policy_is_tried_on_past_decisions
+TRUST-F10,P0,M3,tested,tests/integration/test_decisions.py::test_the_fourth_firmware_push_of_the_day_is_denied
+TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_bakery.py::test_maria_end_to_end tests/integration/test_decisions.py::test_a_reviewers_decision_resumes_the_run tests/integration/test_decisions.py::test_only_the_right_reviewer_decides tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
 TRUST-F12,P1,M7,not-started,
-TRUST-F13,P2,M3,not-started,
-TRUST-F20,P0,M3,not-started,
+TRUST-F13,P2,M3,tested,tests/integration/test_decisions.py::test_step_up_is_needed_where_the_definition_asks
+TRUST-F20,P0,M3,tested,tests/unit/test_guardrails.py::test_every_field_in_the_pack_has_a_data_class
 TRUST-F21,P0,M3,not-started,
-TRUST-F22,P0,M3,not-started,
+TRUST-F22,P0,M3,tested,tests/integration/test_injection.py::test_the_agent_sees_neither_internal_fields_nor_bank_numbers
 TRUST-F23,P1,"M3, M9",not-started,
 TRUST-F24,P1,M5,not-started,
-TRUST-F25,P0,M3,not-started,
+TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_deleting_a_record_is_detected tests/integration/test_decisions.py::test_one_trace_shows_the_whole_story
 TRUST-F26,P0,M5,not-started,
 TRUST-F27,P0,M6,not-started,
 TRUST-F28,P1,M7,not-started,
@@ -176,7 +176,7 @@ OPS-F03,P2,M5,not-started,
 OPS-F04,P1,M5,not-started,
 OPS-F05,P2,M10,not-started,
 XC-SEC-01,P0,M3,not-started,
-XC-SEC-02,P0,M3,not-started,
+XC-SEC-02,P0,M3,tested,tests/integration/test_injection.py::test_a_message_that_is_only_an_attack_is_refused tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_injection.py::test_instructions_hidden_in_a_tool_result_are_removed tests/unit/test_guardrails.py::test_attacks_are_stopped_at_every_door
 XC-SEC-03,P1,M3,tested,tests/integration/test_trust.py::test_each_service_key_opens_only_its_own_doors
 XC-SEC-04,P1,M9,not-started,
 XC-SEC-05,P0,M0,tested,tests/integration/test_m0.py::test_secret_scan_blocks_a_committed_secret

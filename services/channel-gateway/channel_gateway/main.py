@@ -1,6 +1,7 @@
 """Where users reach agents: builds the envelope, screens input, starts runs, streams answers."""
 
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -126,7 +127,10 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
             },
         )
         if checked["action"] in ("block", "escalate"):
-            raise PlatformError("POLICY_DENIED", "this message cannot be processed")
+            raise PlatformError(
+                "POLICY_DENIED",
+                "I can't act on a request like that. I can help with your card readers and deposits.",
+            )
         text = checked["content"]["text"]
         envelope = Envelope.model_validate(
             {
@@ -317,6 +321,33 @@ async def inbox(claims: User) -> list[dict[str, Any]]:
             claims.subtenant_id,
         )
     return [dict(r) for r in rows]
+
+
+@app.get("/v1/reviews/{queue}")
+async def review_queue(queue: str, claims: User, authorization: Auth) -> list[dict[str, Any]]:
+    """For reviewers. approval-service checks that this person reviews this queue."""
+    if not re.fullmatch(r"[a-z-]+", queue):
+        raise PlatformError("NOT_FOUND", "no such queue")
+    out: list[dict[str, Any]] = await services.call(
+        "GET", "APPROVAL", f"/v1/queues/{queue}", authorization.split(" ", 1)[1]
+    )
+    return out
+
+
+class Review(BaseModel):
+    decision: Literal["approved", "rejected"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/v1/reviews/{request_id}")
+async def review(request_id: str, body: Review, claims: User, authorization: Auth) -> dict[str, str]:
+    if not re.fullmatch(r"apr_[0-9A-Z]{26}", request_id):
+        raise PlatformError("NOT_FOUND", "no such request")
+    token = authorization.split(" ", 1)[1]
+    out = await services.call(
+        "POST", "APPROVAL", f"/v1/requests/{request_id}:decide", token, body.model_dump()
+    )
+    return {"request_id": request_id, "status": out["status"]}
 
 
 app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))

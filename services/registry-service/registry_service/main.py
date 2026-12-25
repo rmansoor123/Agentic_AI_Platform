@@ -79,6 +79,7 @@ class ToolIn(BaseModel):
     description: str
     input_schema: dict[str, Any]
     output_fields: list[str]
+    field_classes: dict[str, Literal["public", "merchant_confidential", "internal", "restricted"]] = {}
     risk_tier: str = Field(pattern=r"^T[0-4]$")
     owner_team: str = Field(min_length=1)
     cost_center: str = Field(min_length=1)
@@ -94,9 +95,9 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
             "INSERT INTO tools (org_id, name, server_url, description, input_schema, output_fields, risk_tier,"
-            " owner_team, cost_center) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id, name) DO UPDATE"
+            " owner_team, cost_center, field_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (org_id, name) DO UPDATE"
             " SET server_url=$3, description=$4, input_schema=$5, output_fields=$6, risk_tier=$7, owner_team=$8,"
-            " cost_center=$9, updated_at=now()",
+            " cost_center=$9, field_classes=$10, updated_at=now()",
             claims.org_id,
             t.name,
             t.server_url,
@@ -106,6 +107,7 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
             t.risk_tier,
             t.owner_team,
             t.cost_center,
+            json.dumps(t.field_classes),
         )
     await announce(claims, "tool", t.name)
     return {"name": t.name}
@@ -269,7 +271,7 @@ async def version(
             version_id,
         )
         grants = await conn.fetch(
-            "SELECT t.name, t.server_url, t.description, t.input_schema, t.output_fields, t.risk_tier, g.constraints"
+            "SELECT t.name, t.server_url, t.description, t.input_schema, t.output_fields, t.field_classes, t.risk_tier, g.constraints"
             " FROM tool_grants g JOIN tools t ON (t.org_id, t.name) = (g.org_id, g.tool_name)"
             " WHERE g.version_id=$1 ORDER BY t.name",
             version_id,
@@ -281,5 +283,8 @@ async def version(
         "definition": json.loads(v["definition"]),
         "disabled_tools": [k["target"] for k in off if k["level"] == "tool"],
         "disabled_models": [k["target"] for k in off if k["level"] == "model"],
-        "grants": [dict(g) | {k: json.loads(g[k]) for k in ("input_schema", "constraints")} for g in grants],
+        "grants": [
+            dict(g) | {k: json.loads(g[k]) for k in ("input_schema", "constraints", "field_classes")}
+            for g in grants
+        ],
     }
