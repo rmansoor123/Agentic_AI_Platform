@@ -9,5 +9,6 @@ The spec's default is a local BGE reranker. It is a much larger model and likely
 
 ## Decision
 
-Use ms-marco-MiniLM-L-6-v2 (ONNX), baked into the image. `RERANK_MODEL` switches it. KNOW-F11 (M4) measures retrieval
+Use ms-marco-MiniLM-L-6-v2 (ONNX), baked into the image. It runs directly on onnxruntime; the fastembed wrapper
+was dropped because it pulled in an image library with an unfixed vulnerability (CVE-2026-137940). KNOW-F11 (M4) measures retrieval
 quality and can overturn this.

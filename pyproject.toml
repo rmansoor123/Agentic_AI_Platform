@@ -29,10 +29,12 @@ dependencies = [
   "pycryptodome>=4.8.0",
   "aiokafka>=0.15.0",
   "temporalio>=1.38.0",
-  "fastembed>=0.10.0",
   "pypdf>=7.4.2",
   "beautifulsoup4>=4.15.0",
   "python-multipart>=0.0.37",
+  "onnxruntime>=1.32.0",
+  "tokenizers>=1.0.1",
+  "numpy>=2.4.6",
 ]
 [dependency-groups]
 dev = ["asyncpg-stubs", "mypy>=1.13", "pip-audit", "pre-commit", "pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "ruff>=0.8"]
@@ -61,5 +63,5 @@ mypy_path = "libs:services/identity-service:services/registry-service:services/p
 explicit_package_bases = true
 strict = true
 [[tool.mypy.overrides]]
-module = ["jsonschema", "yaml"]
+module = ["jsonschema", "onnxruntime", "yaml"]
 ignore_missing_imports = true

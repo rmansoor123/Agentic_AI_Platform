@@ -85,12 +85,26 @@ def observe(state: State, out: dict[str, Any]) -> dict[str, Any]:
     return {"loop": [*state["loop"], reply], "pending": None}
 
 
+def already_current(loop: list[dict[str, Any]], device_id: Any) -> bool:
+    """True if the newest health check in this run shows the reader on the latest firmware."""
+    for m in reversed(loop):
+        if m["role"] != "tool":
+            continue
+        result = json.loads(m["content"]).get("result") or {}
+        for d in result.get("devices", []):
+            if d["device_id"] == device_id:
+                return bool(d["firmware"] == d["latest_firmware"])
+    return False
+
+
 async def device_act(state: State, ctx: AgentContext) -> dict[str, Any]:
     p = state["pending"] or {}
     try:
         args = json.loads(p["arguments"] or "{}")
     except ValueError:
         return observe(state, {"outcome": "invalid_arguments", "errors": ["arguments are not valid JSON"]})
+    if p["name"] == PUSH and already_current(state["loop"], args.get("device_id")):
+        return observe(state, {"outcome": "not_needed", "reason": "the firmware is already current"})
     if p["name"] in PROGRESS:
         await ctx.progress(PROGRESS[p["name"]])
     out = await ctx.tool(

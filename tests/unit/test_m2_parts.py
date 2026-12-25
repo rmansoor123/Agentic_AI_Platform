@@ -1,4 +1,5 @@
 import io
+import json
 
 import pytest
 from knowledge_service.text import MAX_CHARS, chunk, codes, to_markdown
@@ -51,3 +52,13 @@ async def test_breaker_opens_after_repeated_failures_only():
     assert not await b.is_open("t")
     await b.record("t", ok=False)
     assert await b.is_open("t") and not await b.is_open("other")
+
+
+async def test_current_firmware_is_never_pushed_again():
+    from merchant_agents.support import PUSH, device_act
+
+    device = {"device_id": "dev_a", "firmware": "4.3", "latest_firmware": "4.3"}
+    seen = {"role": "tool", "content": json.dumps({"outcome": "success", "result": {"devices": [device]}})}
+    pending = {"id": "c1", "name": PUSH, "arguments": '{"device_id": "dev_a"}', "turn": 2}
+    out = await device_act({"loop": [seen], "pending": pending}, None)  # None: no tool may be reached
+    assert "not_needed" in out["loop"][-1]["content"]

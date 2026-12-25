@@ -15,22 +15,22 @@ from common.errors import PlatformError
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, File, Form, Header, UploadFile
-from fastembed.rerank.cross_encoder import TextCrossEncoder
 from pydantic import BaseModel, Field
 from telemetry.setup import span
 
+from knowledge_service.rerank import Reranker
 from knowledge_service.text import chunk, codes, to_markdown
 
 db: TenantDB
 services: Services
-reranker: TextCrossEncoder
+reranker: Reranker
 CANDIDATES = 20
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, services, reranker
-    reranker = TextCrossEncoder(env("RERANK_MODEL"), cache_dir=env("MODEL_CACHE"), local_files_only=True)
+    reranker = Reranker(env("RERANK_DIR"))
     db, services = await TenantDB.connect(env("DATABASE_URL")), Services(timeout_s=30)
     yield
     await services.close()
@@ -268,9 +268,7 @@ async def search(body: Search, claims: Caller, authorization: Auth) -> dict[str,
             ]
         if rows:
             scores = await asyncio.to_thread(
-                lambda: list(
-                    reranker.rerank(body.query, [f"{r['context_header']}\n{r['text']}" for r in rows])
-                )
+                reranker.scores, body.query, [f"{r['context_header']}\n{r['text']}" for r in rows]
             )
             for r, score in zip(rows, scores, strict=True):
                 r["score"] = float(score)

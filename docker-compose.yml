@@ -40,7 +40,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     command: ["--config=/etc/otel.yaml"]
-    environment: {LANGFUSE_AUTH: "${LANGFUSE_AUTH:?run make env}"}
+    environment: {LANGFUSE_AUTH: "${LANGFUSE_AUTH:?run make env}", CONFIG_SHA: "${CONFIG_SHA:-}"}
     volumes: ["./deploy/otel/collector.yaml:/etc/otel.yaml:ro"]
     # The image has no shell for an in-container check; scripts/wait_healthy.py polls this port.
     ports: ["127.0.0.1:${PORT_OTEL_HEALTH:-18133}:13133"]
@@ -75,6 +75,7 @@ services:
     restart: unless-stopped
     mem_limit: 128m
     command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies"]
+    environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
     volumes: ["./policies/platform:/policies:ro"]
     # No shell in the image; policy-service's health check covers it.
   registry-service:
@@ -130,6 +131,7 @@ services:
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run make env}
+      CONFIG_SHA: ${CONFIG_SHA:-}
     volumes: ["./deploy/litellm/config.yaml:/etc/litellm.yaml:ro"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck:

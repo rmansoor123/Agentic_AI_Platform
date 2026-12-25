@@ -137,7 +137,7 @@ async def pack() -> None:
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.3.0", "definition": yaml.safe_load(path.read_text())},
+                json={"semver": "0.3.1", "definition": yaml.safe_load(path.read_text())},
             )
             print(path.stem, r.raise_for_status().json())
         # Same agent with one provider throughout, for `make eval` comparisons.
@@ -152,7 +152,7 @@ async def pack() -> None:
                 "models": models,
             }
             r = await c.post(
-                registry + "/v1/agents/versions", json={"semver": "0.3.0", "definition": variant}
+                registry + "/v1/agents/versions", json={"semver": "0.3.1", "definition": variant}
             )
             r.raise_for_status()
 

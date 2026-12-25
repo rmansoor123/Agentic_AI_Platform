@@ -4,8 +4,9 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache
-ENV RERANK_MODEL=Xenova/ms-marco-MiniLM-L-6-v2 MODEL_CACHE=/opt/models
-RUN .venv/bin/python -c "import os; from fastembed.rerank.cross_encoder import TextCrossEncoder as T; T(os.environ['RERANK_MODEL'], cache_dir=os.environ['MODEL_CACHE'])"
+ENV RERANK_DIR=/opt/rerank
+ADD --chmod=755 https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/a09144355adeed5f58c8ed011d209bf8ee5a1fec/onnx/model.onnx /opt/rerank/model.onnx
+ADD --chmod=755 https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/a09144355adeed5f58c8ed011d209bf8ee5a1fec/tokenizer.json /opt/rerank/tokenizer.json
 COPY libs libs
 COPY services services
 COPY migrations migrations

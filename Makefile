@@ -1,5 +1,7 @@
 .PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1
 COMPOSE = docker compose
+# Compose does not notice edits to mounted config files, so their hash is part of the environment.
+export CONFIG_SHA := $(shell find deploy policies -type f | sort | xargs cat | shasum | cut -c1-12)
 TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233 PORT_REGISTRY=18102 PORT_APPROVAL=18104 PORT_MCP=18105 PORT_GUARDRAIL=18106 PORT_MODEL=18107 PORT_CONTEXT=18108 PORT_CHANNEL=18100 PORT_RUNTIME=18109 PORT_EVAL=18110 PORT_KNOWLEDGE=18111 PORT_LANGFUSE=18130
 TEST = $(TEST_ENV) docker compose -p agent-platform-test
 
