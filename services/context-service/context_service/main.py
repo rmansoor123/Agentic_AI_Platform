@@ -12,7 +12,7 @@ from common.errors import PlatformError
 from common.ids import new_id
 from common.pack import vocabulary
 from common.service import create_app
-from common.tenancy import TenantDB, UniqueViolation
+from common.tenancy import TenantDB, UniqueViolation, owned_session
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from telemetry.setup import span
@@ -81,6 +81,8 @@ async def assemble_context(
         raise PlatformError("INVALID_REQUEST", f"the definition pins no prompt called {body.prompt}")
     name, _, prompt_version = ref.partition("@")
     async with db.tx(claims.org_id) as conn:
+        if body.session_id:
+            await owned_session(conn, body.session_id, claims.sub, claims.subtenant_id)
         template = await conn.fetchval(
             "SELECT template FROM prompts WHERE name=$1 AND version=$2 AND status='approved'",
             name,

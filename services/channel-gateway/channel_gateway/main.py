@@ -12,7 +12,7 @@ from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, owned_session
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -76,22 +76,13 @@ async def delegate(token: str, agent_name: str) -> tuple[str, str]:
     agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
     version = next((a["version_id"] for a in agents if a["name"] == agent_name), None)
     if version is None:
-        raise PlatformError("NOT_FOUND", "no such agent")
-    out = await services.call("POST", "IDENTITY", "/v1/token:exchange", token, {"agent_version_id": version})
-    return out["access_token"], version
+        raise PlatformError("NOT_FOUND", "this assistant is not available right now")
+    return await services.exchange(token, agent_version_id=version), version
 
 
 async def session_of(claims: Claims, session_id: str) -> dict[str, Any]:
     async with db.tx(claims.org_id) as conn:
-        row = await conn.fetchrow(
-            "SELECT * FROM sessions WHERE session_id=$1 AND user_id=$2 AND subtenant_id IS NOT DISTINCT FROM $3",
-            session_id,
-            claims.sub,
-            claims.subtenant_id,
-        )
-    if row is None:
-        raise PlatformError("NOT_FOUND", "no such session")
-    return dict(row)
+        return await owned_session(conn, session_id, claims.sub, claims.subtenant_id)
 
 
 async def history(claims: Claims, session_id: str) -> list[dict[str, Any]]:
@@ -254,7 +245,10 @@ async def feedback(body: Feedback, claims: User, authorization: Auth) -> dict[st
     event_id = new_id("evr")
     async with db.tx(claims.org_id) as conn:
         owned = await conn.fetchval(
-            "SELECT 1 FROM runs WHERE trace_id=$1 AND user_id=$2", body.trace_id, claims.sub
+            "SELECT 1 FROM runs WHERE trace_id=$1 AND user_id=$2 AND subtenant_id IS NOT DISTINCT FROM $3",
+            body.trace_id,
+            claims.sub,
+            claims.subtenant_id,
         )
         if not owned:
             raise PlatformError("NOT_FOUND", "no such conversation")
@@ -297,10 +291,11 @@ async def notify(
         raise PlatformError("POLICY_DENIED", f"this agent may not send {body.channel}")
     async with db.tx(claims.org_id) as conn:
         owned = await conn.fetchval(
-            "SELECT 1 FROM runs WHERE run_id=$1 AND user_id=$2 AND version_id=$3",
+            "SELECT 1 FROM runs WHERE run_id=$1 AND user_id=$2 AND version_id=$3 AND subtenant_id IS NOT DISTINCT FROM $4",
             body.run_id,
             claims.sub,
             claims.actor,
+            claims.subtenant_id,
         )
         if not owned:
             raise PlatformError("NOT_FOUND", "no such run")

@@ -64,7 +64,10 @@ services:
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?run make env}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?run make env}
       AUTH_DEV_MODE: ${AUTH_DEV_MODE:-false}
-      SERVICE_KEY: ${SERVICE_KEY:?run make env}
+      SVC_KEY_CHANNEL: ${SVC_KEY_CHANNEL:?run make env}
+      SVC_KEY_MEMORY: ${SVC_KEY_MEMORY:?run make env}
+      SVC_KEY_MCP: ${SVC_KEY_MCP:?run make env}
+      SVC_KEY_RUNTIME: ${SVC_KEY_RUNTIME:?run make env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports: ["127.0.0.1:${PORT_IDENTITY:-18001}:8000"]
     depends_on:
@@ -87,11 +90,14 @@ services:
     command: ["uvicorn", "registry_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      IDENTITY_URL: http://identity-service:8000
+      KAFKA_BROKERS: redpanda:9092
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_REGISTRY:-18002}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
     healthcheck: *health
   policy-service:
     <<: *service
@@ -195,7 +201,8 @@ services:
       CHANNEL_URL: http://channel-gateway:8000
       AGENT_PACKAGES: merchant_agents
       CHECKPOINT_KEY: ${CHECKPOINT_KEY:?run make env}
-      SERVICE_KEY: ${SERVICE_KEY}
+      SERVICE_KEY: ${SVC_KEY_RUNTIME}
+      WORKER_KEY: ${SVC_KEY_WORKER}
       IDENTITY_URL: http://identity-service:8000
     ports: ["127.0.0.1:${PORT_RUNTIME:-18009}:8000"]
     depends_on:
@@ -208,6 +215,7 @@ services:
     command: ["uvicorn", "channel_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      SERVICE_KEY: ${SVC_KEY_CHANNEL}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0
@@ -336,7 +344,7 @@ services:
     command: ["uvicorn", "workflow_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
-      SERVICE_KEY: ${SERVICE_KEY}
+      SERVICE_KEY: ${SVC_KEY_WORKER}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       KAFKA_BROKERS: redpanda:9092
       TEMPORAL_ADDRESS: temporal:7233
@@ -350,7 +358,7 @@ services:
     command: ["uvicorn", "memory_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
-      SERVICE_KEY: ${SERVICE_KEY}
+      SERVICE_KEY: ${SVC_KEY_MEMORY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       KAFKA_BROKERS: redpanda:9092
@@ -388,6 +396,8 @@ services:
     command: ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      SERVICE_KEY: ${SVC_KEY_MCP}
+      IDENTITY_URL: http://identity-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0

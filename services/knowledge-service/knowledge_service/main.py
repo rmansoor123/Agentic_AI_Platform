@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from common.auth import Claims, require_claims
+from common.auth import Claims, claims_for, require_claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
@@ -233,7 +233,11 @@ WHERE v.rank IS NOT NULL OR w.rank IS NOT NULL ORDER BY fused DESC LIMIT 20
 
 
 @app.post("/v1/search")
-async def search(body: Search, claims: Caller, authorization: Auth) -> dict[str, Any]:
+async def search(
+    body: Search,
+    claims: Annotated[Claims, Depends(claims_for("knowledge.search_knowledge", agents=True))],
+    authorization: Auth,
+) -> dict[str, Any]:
     token = authorization.split(" ", 1)[1]
     if claims.actor:
         version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)

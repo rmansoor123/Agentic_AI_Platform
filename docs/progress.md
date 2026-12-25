@@ -62,7 +62,10 @@ Demo: `make demo-m2`, then the steps in README.md.
 | Memory | MEM-F01-F07 | Second visit recalls the first; account numbers and claims of authority are refused |
 | Knowledge | KNOW-F01-F08 | Exact error code first, with citations; restricted text never returned |
 | Resilience | GW-F04, TOOL-F08 | Provider outage falls back within the request; failing tool is cut off |
-| Channels, tenancy | CHAN-F08, XC-TEN-02 | Text to the mock inbox; merchants kept apart |
+| Channels, tenancy | CHAN-F08, XC-TEN-02 | Text to the mock inbox; isolation suite covers memory, documents, sessions, runs, approvals, notifications and tool tokens |
+
+After the review, the isolation suite found that an agent token could start a run on another merchant's session and read
+its history or summary. Fixed, together with missing merchant checks on feedback, notifications and memory ingestion.
 
 ### Eval results, support-golden@v0 (20 cases)
 

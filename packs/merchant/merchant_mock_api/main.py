@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
-from common.auth import Claims, require_claims
+from common.auth import Claims, claims_for, require_claims, tool_scope
 from common.config import env
 from common.errors import PlatformError
 from common.events import Publisher
@@ -38,6 +38,11 @@ app = create_app("mock-domain-apis", ready=ready, lifespan=lifespan)
 Caller = Annotated[Claims, Depends(require_claims)]
 
 
+def tool(*names: str) -> Any:
+    """Agents get in only with a token for exactly this tool."""
+    return Depends(claims_for(*names))
+
+
 async def one(claims: Claims, sql: str, *args: Any) -> dict[str, Any]:
     async with db.tx(claims.org_id) as conn:
         row = await conn.fetchrow(sql, claims.subtenant_id, *args)
@@ -56,7 +61,7 @@ def health(d: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/devices")
-async def devices(claims: Caller) -> dict[str, Any]:
+async def devices(claims: Annotated[Claims, tool("merchant-devices.get_device_health")]) -> dict[str, Any]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
             "SELECT * FROM mock_devices WHERE subtenant_id=$1 ORDER BY device_id", claims.subtenant_id
@@ -65,7 +70,9 @@ async def devices(claims: Caller) -> dict[str, Any]:
 
 
 @app.post("/devices/{device_id}/restart")
-async def restart(device_id: str, claims: Caller) -> dict[str, Any]:
+async def restart(
+    device_id: str, claims: Annotated[Claims, tool("merchant-devices.restart_device")]
+) -> dict[str, Any]:
     d = await one(
         claims, "SELECT device_id FROM mock_devices WHERE subtenant_id=$1 AND device_id=$2", device_id
     )
@@ -73,7 +80,9 @@ async def restart(device_id: str, claims: Caller) -> dict[str, Any]:
 
 
 @app.post("/devices/{device_id}/firmware")
-async def firmware(device_id: str, claims: Caller) -> dict[str, Any]:
+async def firmware(
+    device_id: str, claims: Annotated[Claims, tool("merchant-devices.push_firmware_update")]
+) -> dict[str, Any]:
     d = await one(claims, "SELECT * FROM mock_devices WHERE subtenant_id=$1 AND device_id=$2", device_id)
     if d["update_fails"]:
         return {"device_id": device_id, "status": "failed", "firmware": d["firmware"]}
@@ -88,7 +97,7 @@ async def firmware(device_id: str, claims: Caller) -> dict[str, Any]:
 
 
 @app.get("/deposits/latest")
-async def deposit(claims: Caller) -> dict[str, Any]:
+async def deposit(claims: Annotated[Claims, tool("merchant-payments.get_deposit_status")]) -> dict[str, Any]:
     if "merchant_owner" not in claims.roles:
         raise PlatformError("FORBIDDEN", "deposit data is for the owner only")
     d = await one(
@@ -109,7 +118,12 @@ class CaseIn(BaseModel):
 
 
 @app.post("/cases")
-async def create_case(body: CaseIn, claims: Caller) -> dict[str, Any]:
+async def create_case(
+    body: CaseIn,
+    claims: Annotated[Claims, tool("merchant-cases.create_support_case", "merchant-cases.create_risk_case")],
+) -> dict[str, Any]:
+    if claims.scopes != [tool_scope(f"merchant-cases.create_{body.kind}_case")]:
+        raise PlatformError("FORBIDDEN", "this token does not cover this kind of case")
     async with db.tx(claims.org_id) as conn:
         case_id = f"CASE-{str(ULID())[-8:]}"
         await conn.execute(

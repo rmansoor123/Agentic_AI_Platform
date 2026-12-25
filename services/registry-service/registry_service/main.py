@@ -1,27 +1,37 @@
 """System of record for agents, versions, tools and grants."""
 
 import json
+import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from common.auth import Claims, require_claims
+from common.auth import Claims, claims_for, require_claims
+from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
+from common.events import Publisher
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import ForeignKeyViolation, TenantDB
-from fastapi import Depends, FastAPI
+from common.tenancy import ForeignKeyViolation, TenantDB, UniqueViolation
+from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 
+log = logging.getLogger("registry-service")
 db: TenantDB
+services: Services
+events: Publisher
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db
-    db = await TenantDB.connect(env("DATABASE_URL"))
+    global db, services, events
+    db, services, events = await TenantDB.connect(env("DATABASE_URL")), Services(), Publisher()
+    await events.start()
     yield
+    await events.stop()
+    await services.close()
     await db.close()
 
 
@@ -40,6 +50,19 @@ def admin(claims: Caller) -> Claims:
 
 
 Admin = Annotated[Claims, Depends(admin)]
+
+
+Auth = Annotated[str, Header()]
+
+
+async def announce(claims: Claims, change: str, target: str) -> None:
+    """Tells the platform that something changed (REG-F05). Gateways read the registry on every call, so
+    enforcement never depends on this message arriving."""
+    event = {"org_id": claims.org_id, "change": change, "target": target, "by": claims.sub, "at": time.time()}
+    try:
+        await events.publish("registry.changes", event)
+    except Exception:
+        log.exception("could not announce %s of %s", change, target)
 
 
 class Metadata(BaseModel):
@@ -84,12 +107,21 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
             t.owner_team,
             t.cost_center,
         )
+    await announce(claims, "tool", t.name)
     return {"name": t.name}
 
 
 @app.post("/v1/agents/versions", status_code=201)
-async def register(body: VersionIn, claims: Admin) -> dict[str, Any]:
-    """Register an agent version. Versions are immutable; repeating an identical one is a no-op."""
+async def register(body: VersionIn, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    """Register an agent version and give it its own identity. Versions are immutable; repeating one is a no-op."""
+    out = await save_version(body, claims)
+    token = authorization.split(" ", 1)[1]
+    await services.call("POST", "IDENTITY", "/v1/agent-identities", token, {"version_id": out["version_id"]})
+    await announce(claims, "version", out["version_id"])
+    return out
+
+
+async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
     try:
         meta = Metadata.model_validate(body.definition.get("metadata"))
         tier = body.definition["risk"]["tier"]
@@ -149,23 +181,91 @@ async def register(body: VersionIn, claims: Admin) -> dict[str, Any]:
     return {"agent_id": agent_id, "version_id": version_id}
 
 
+class Switch(BaseModel):
+    level: Literal["tool", "version", "agent", "model", "tenant"]
+    target: str = Field(min_length=1, max_length=200)
+    active: bool = True
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/v1/kill-switch")
+async def kill_switch(body: Switch, claims: Admin) -> dict[str, Any]:
+    """Turns something off, or back on, from the next call (TRUST-F31). Both directions are recorded."""
+    async with db.tx(claims.org_id) as conn:
+        if not body.active:
+            row = await conn.fetchrow(
+                "UPDATE kill_switches SET reversed_by=$3, reversed_at=now(), updated_at=now()"
+                " WHERE level=$1 AND target=$2 AND reversed_at IS NULL RETURNING switch_id",
+                body.level,
+                body.target,
+                claims.sub,
+            )
+            if row is None:
+                raise PlatformError("NOT_FOUND", "nothing is switched off there")
+            switch_id = row["switch_id"]
+        else:
+            known = {
+                "tool": "SELECT 1 FROM tools WHERE name=$1",
+                "version": "SELECT 1 FROM agent_versions WHERE version_id=$1",
+                "agent": "SELECT 1 FROM agents WHERE name=$1",
+                "model": "SELECT 1 FROM model_catalog WHERE model_id=$1",
+                "tenant": "SELECT 1 FROM organizations WHERE org_id=$1",
+            }
+            # A typo in an emergency must not look like success.
+            if not await conn.fetchval(known[body.level], body.target):
+                raise PlatformError("NOT_FOUND", f"no such {body.level}")
+            switch_id = new_id("ksw")
+            try:
+                await conn.execute(
+                    "INSERT INTO kill_switches (org_id, switch_id, level, target, reason, created_by) VALUES ($1,$2,$3,$4,$5,$6)",
+                    claims.org_id,
+                    switch_id,
+                    body.level,
+                    body.target,
+                    body.reason,
+                    claims.sub,
+                )
+            except UniqueViolation as exc:
+                raise PlatformError("IDEMPOTENCY_CONFLICT", "already switched off") from exc
+    await announce(claims, f"kill_switch.{'on' if body.active else 'off'}.{body.level}", body.target)
+    return {"switch_id": switch_id, "level": body.level, "target": body.target, "active": body.active}
+
+
+@app.get("/v1/kill-switch")
+async def switches(claims: Admin) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch("SELECT * FROM kill_switches ORDER BY created_at DESC LIMIT 200")
+    return [dict(r) | {"active": r["reversed_at"] is None} for r in rows]
+
+
+# Usable versions only. When the newest is switched off, the one before it takes over.
+USABLE = """v.status='active' AND i.status='active' AND NOT EXISTS (
+  SELECT 1 FROM kill_switches k WHERE k.reversed_at IS NULL AND (k.level, k.target) IN
+    (('version', v.version_id), ('agent', a.name), ('tenant', v.org_id)))"""
+
+
 @app.get("/v1/agents")
 async def agents(claims: Caller) -> list[dict[str, Any]]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
-            "SELECT DISTINCT ON (a.name) a.agent_id, a.name, a.owner_team, a.cost_center, a.risk_tier, a.status,"
+            "SELECT DISTINCT ON (a.name) a.agent_id, a.name, a.owner_team, a.cost_center, a.risk_tier, a.status,"  # noqa: S608
             " v.version_id, v.semver FROM agents a JOIN agent_versions v USING (org_id, agent_id)"
+            f" JOIN agent_identities i USING (org_id, version_id) WHERE {USABLE}"
             " ORDER BY a.name, v.created_at DESC"
         )
     return [dict(r) for r in rows]
 
 
 @app.get("/v1/versions/{version_id}")
-async def version(version_id: str, claims: Caller) -> dict[str, Any]:
+async def version(
+    version_id: str, claims: Annotated[Claims, Depends(claims_for("knowledge.search_knowledge", agents=True))]
+) -> dict[str, Any]:
+    """Every gateway asks this on every call, so a revoked or switched-off agent stops at once."""
     async with db.tx(claims.org_id) as conn:
         v = await conn.fetchrow(
-            "SELECT v.version_id, v.semver, v.definition, a.agent_id, a.name, a.risk_tier FROM agent_versions v"
-            " JOIN agents a USING (org_id, agent_id) WHERE v.version_id=$1 AND v.status='active'",
+            "SELECT v.version_id, v.semver, v.definition, a.agent_id, a.name, a.risk_tier FROM agent_versions v"  # noqa: S608
+            " JOIN agents a USING (org_id, agent_id) JOIN agent_identities i USING (org_id, version_id)"
+            f" WHERE v.version_id=$1 AND {USABLE}",
             version_id,
         )
         grants = await conn.fetch(
@@ -174,9 +274,12 @@ async def version(version_id: str, claims: Caller) -> dict[str, Any]:
             " WHERE g.version_id=$1 ORDER BY t.name",
             version_id,
         )
+        off = await conn.fetch("SELECT level, target FROM kill_switches WHERE reversed_at IS NULL")
     if v is None:
         raise PlatformError("NOT_FOUND", "no such active agent version")
     return dict(v) | {
         "definition": json.loads(v["definition"]),
+        "disabled_tools": [k["target"] for k in off if k["level"] == "tool"],
+        "disabled_models": [k["target"] for k in off if k["level"] == "model"],
         "grants": [dict(g) | {k: json.loads(g[k]) for k in ("input_schema", "constraints")} for g in grants],
     }

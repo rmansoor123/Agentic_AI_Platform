@@ -38,6 +38,22 @@ class Services:
             raise PlatformError(code if code in STATUS else "UPSTREAM_ERROR", detail)
         return r.json()
 
+    async def exchange(self, token: str, **body: str) -> str:
+        """Trade a token for a narrower one: agent_version_id=... or tool=... (TOOL-F03)."""
+        try:
+            r = await self._http.post(
+                env("IDENTITY_URL") + "/v1/token:exchange",
+                json=body,
+                headers={"Authorization": f"Bearer {token}", "X-Service-Key": env("SERVICE_KEY")},
+            )
+        except httpx.HTTPError as exc:
+            raise PlatformError("UNAVAILABLE", "identity unavailable") from exc
+        if r.status_code != 200:
+            raise PlatformError(
+                "UNAVAILABLE" if r.status_code >= 500 else "FORBIDDEN", "token exchange refused"
+            )
+        return str(r.json()["access_token"])
+
     async def renew_run_token(self, org_id: str, run_id: str, purpose: str = "continue") -> str:
         """For runs that outlive their token: crash recovery and long waits (ADR-0014)."""
         try:

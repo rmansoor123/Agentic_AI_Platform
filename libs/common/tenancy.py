@@ -48,3 +48,16 @@ class TenantDB:
     async def stale_runs(self) -> list[tuple[str, str]]:
         """(org_id, run_id) of runs whose worker stopped reporting. The only query here that spans tenants."""
         return [(r["org_id"], r["run_id"]) for r in await self._pool.fetch("SELECT * FROM stale_runs()")]
+
+
+async def owned_session(conn: Any, session_id: str, user_id: str, subtenant_id: str | None) -> dict[str, Any]:
+    """A session belongs to one person at one merchant. Row-level security separates organizations, not merchants."""
+    row = await conn.fetchrow(
+        "SELECT * FROM sessions WHERE session_id=$1 AND user_id=$2 AND subtenant_id IS NOT DISTINCT FROM $3",
+        session_id,
+        user_id,
+        subtenant_id,
+    )
+    if row is None:
+        raise PlatformError("NOT_FOUND", "no such session")
+    return dict(row)

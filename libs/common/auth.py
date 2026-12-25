@@ -2,6 +2,7 @@
 
 import base64
 import time
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 import jwt
@@ -15,6 +16,7 @@ from common.ids import new_id
 
 ISSUER, AUDIENCE, ALGORITHM = "agent-platform", "agent-platform", "EdDSA"
 DEFAULT_TTL_S = 900
+TOOL_TTL_S = 60
 
 
 class Claims(BaseModel):
@@ -62,9 +64,36 @@ def verify(token: str, public_key_b64: str) -> Claims:
     return claims
 
 
-async def require_claims(authorization: Annotated[str | None, Header()] = None) -> Claims:
-    """FastAPI dependency: every endpoint except health checks uses it."""
+def tool_scope(tool: str) -> str:
+    return f"tool:{tool}"
+
+
+def bearer(authorization: str | None) -> Claims:
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise PlatformError("UNAUTHENTICATED", "bearer token required")
     return verify(token, env("JWT_PUBLIC_KEY"))
+
+
+async def require_claims(authorization: Annotated[str | None, Header()] = None) -> Claims:
+    """FastAPI dependency: every endpoint except health checks uses it, or claims_for below."""
+    claims = bearer(authorization)
+    if claims.scopes:
+        raise PlatformError("FORBIDDEN", "this token is for one tool only")
+    return claims
+
+
+def claims_for(*tools: str, agents: bool = False) -> Callable[..., Awaitable[Claims]]:
+    """Accepts a token issued for one of these tools. agents=True also accepts ordinary tokens (TOOL-F03)."""
+
+    async def check(authorization: Annotated[str | None, Header()] = None) -> Claims:
+        claims = bearer(authorization)
+        if claims.scopes:
+            allowed = set(claims.scopes) <= {tool_scope(t) for t in tools}
+        else:
+            allowed = agents
+        if not allowed:
+            raise PlatformError("FORBIDDEN", "this token does not cover this tool")
+        return claims
+
+    return check

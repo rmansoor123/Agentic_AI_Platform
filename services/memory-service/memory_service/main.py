@@ -284,10 +284,11 @@ class Ingest(BaseModel):
 @app.post("/v1/memories:ingest", status_code=202)
 async def ingest(body: Ingest, claims: Caller) -> dict[str, str]:
     async with db.tx(claims.org_id) as conn:
-        owner = await conn.fetchval(
-            "SELECT user_id FROM runs WHERE run_id=$1 AND status IN ('done','failed')", body.run_id
+        run = await conn.fetchrow(
+            "SELECT user_id, subtenant_id FROM runs WHERE run_id=$1 AND status IN ('done','failed')",
+            body.run_id,
         )
-    if owner is None or not (owner == claims.sub or admin(claims)):
+    if run is None or not (admin(claims) or tuple(run) == (claims.sub, claims.subtenant_id)):
         raise PlatformError("NOT_FOUND", "no such finished run")
     task = asyncio.create_task(learn({"org_id": claims.org_id, "run_id": body.run_id}))
     tasks.add(task)
@@ -361,10 +362,7 @@ async def edit(memory_id: str, body: Edit, claims: Caller, authorization: Auth) 
     if not admin(claims) and row["source_version"] is None:
         raise PlatformError("FORBIDDEN", "an administrator wrote this memory")
     if not admin(claims):  # embeddings are metered to an agent: the one that wrote the memory
-        version = {"agent_version_id": row["source_version"]}
-        token = (await services.call("POST", "IDENTITY", "/v1/token:exchange", token, version))[
-            "access_token"
-        ]
+        token = await services.exchange(token, agent_version_id=row["source_version"])
     [vector] = await embed([body.text], token)
     async with db.tx(claims.org_id) as conn:
         await rewrite(conn, claims, memory_id, body.text, vector, None)

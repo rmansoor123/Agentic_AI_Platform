@@ -59,6 +59,6 @@ async def test_only_unfinished_runs_can_renew_a_token(owner):  # noqa: F811
     async with httpx.AsyncClient() as c:
         wrong = await c.post(IDENTITY + "/v1/token:renew", json=body, headers={"X-Service-Key": "nope"})
         done = await c.post(
-            IDENTITY + "/v1/token:renew", json=body, headers={"X-Service-Key": os.environ["SERVICE_KEY"]}
+            IDENTITY + "/v1/token:renew", json=body, headers={"X-Service-Key": os.environ["SVC_KEY_RUNTIME"]}
         )
     assert (wrong.status_code, done.status_code) == (401, 403)

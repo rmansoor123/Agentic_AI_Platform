@@ -17,7 +17,7 @@ from common.errors import PlatformError
 from common.events import Publisher
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, owned_session
 from common.waits import Wait, start_wait
 from fastapi import Depends, FastAPI, Header
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -384,6 +384,9 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
     if version["name"] != e.target_agent:
         raise PlatformError("FORBIDDEN", "the token is for a different agent")
     async with db.tx(claims.org_id) as conn:
+        await owned_session(
+            conn, e.session_id, claims.sub, claims.subtenant_id
+        )  # its history is about to be read
         run = dict(
             await conn.fetchrow(
                 "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until)"
@@ -441,7 +444,7 @@ class Wake(BaseModel):
 @app.post("/v1/runs:wake", status_code=202)
 async def wake_run(body: Wake, x_service_key: Annotated[str, Header()]) -> dict[str, str]:
     """A long wait ended. Only workflow-worker calls this. Repeating it is harmless."""
-    if not hmac.compare_digest(x_service_key.encode(), env("SERVICE_KEY").encode()):
+    if not hmac.compare_digest(x_service_key.encode(), env("WORKER_KEY").encode()):
         raise PlatformError("UNAUTHENTICATED", "invalid service key")
     async with db.tx(body.org_id) as conn:
         row = await conn.fetchrow(

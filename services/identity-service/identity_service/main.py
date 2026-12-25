@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from common.auth import DEFAULT_TTL_S, Claims, require_claims, sign
+from common.auth import DEFAULT_TTL_S, TOOL_TTL_S, Claims, require_claims, sign, tool_scope
 from common.config import env
 from common.errors import PlatformError
 from common.service import create_app
@@ -61,23 +61,101 @@ async def me(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
     return claims
 
 
+# Each service has its own key, and each key opens only what that service needs (XC-SEC-03).
+SERVICES = {
+    "CHANNEL": {"exchange:agent"},
+    "MEMORY": {"exchange:agent", "renew:remember"},
+    "MCP": {"exchange:tool"},
+    "RUNTIME": {"renew:continue"},
+}
+
+
+def allow_service(key: str, permission: str) -> None:
+    name = next(
+        (n for n in SERVICES if hmac.compare_digest(key.encode(), env(f"SVC_KEY_{n}").encode())), None
+    )
+    if name is None:
+        raise PlatformError("UNAUTHENTICATED", "invalid service key")
+    if permission not in SERVICES[name]:
+        raise PlatformError("FORBIDDEN", "this service may not do that")
+
+
+Caller = Annotated[Claims, Depends(require_claims)]
+
+
+class NewIdentity(BaseModel):
+    version_id: str
+
+
+@app.post("/v1/agent-identities", status_code=201)
+async def create_identity(body: NewIdentity, claims: Caller) -> dict[str, str]:
+    """Registry-service calls this for each new version. Repeating it never restores a revoked identity."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        status = await conn.fetchval(
+            "INSERT INTO agent_identities (org_id, version_id) VALUES ($1,$2) ON CONFLICT (org_id, version_id)"
+            " DO UPDATE SET updated_at=agent_identities.updated_at RETURNING status",
+            claims.org_id,
+            body.version_id,
+        )
+    return {"version_id": body.version_id, "status": status}
+
+
+@app.post("/v1/agent-identities/{version_id}:revoke")
+async def revoke_identity(version_id: str, claims: Caller) -> dict[str, str]:
+    """Permanent. For a pause that can be undone, use the kill switch."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE agent_identities SET status='revoked', revoked_by=$2, updated_at=now() WHERE version_id=$1 RETURNING 1",
+            version_id,
+            claims.sub,
+        )
+    if not done:
+        raise PlatformError("NOT_FOUND", "no such identity")
+    return {"version_id": version_id, "status": "revoked"}
+
+
 class ExchangeRequest(BaseModel):
-    agent_version_id: str
+    agent_version_id: str | None = None
+    tool: str | None = None
 
 
 @app.post("/v1/token:exchange")
 async def exchange(
-    body: ExchangeRequest, claims: Annotated[Claims, Depends(require_claims)]
+    body: ExchangeRequest, claims: Caller, x_service_key: Annotated[str, Header()]
 ) -> TokenResponse:
-    """Trade a user token for one that names the agent acting for that user, same tenant and subtenant.
+    """Narrow a token, never widen it: a person's token to an agent acting for them, or an agent's to one tool.
 
-    M3 adds the agent's own credential to this exchange (TRUST-F01, TOOL-F03).
+    The person, organization and merchant are always copied from the incoming token (TRUST-F02).
     """
+    if (body.agent_version_id is None) == (body.tool is None):
+        raise PlatformError("INVALID_REQUEST", "name either an agent version or a tool")
+    if body.tool is not None:
+        allow_service(x_service_key, "exchange:tool")
+        async with db.tx(claims.org_id) as conn:
+            granted = await conn.fetchval(
+                "SELECT 1 FROM tool_grants g JOIN agent_identities i USING (org_id, version_id)"
+                " WHERE g.version_id=$1 AND g.tool_name=$2 AND i.status='active'",
+                claims.actor,
+                body.tool,
+            )
+        if not granted:
+            raise PlatformError("FORBIDDEN", "this agent has no such tool")
+        narrowed = claims.model_copy(update={"scopes": [tool_scope(body.tool)]})
+        return TokenResponse(
+            access_token=sign(narrowed, env("JWT_PRIVATE_KEY"), ttl_s=TOOL_TTL_S), expires_in=TOOL_TTL_S
+        )
+    allow_service(x_service_key, "exchange:agent")
     if claims.actor:
-        raise PlatformError("FORBIDDEN", "a delegated token cannot be exchanged again")
+        raise PlatformError("FORBIDDEN", "an agent's token cannot be turned into another agent's")
     async with db.tx(claims.org_id) as conn:
         known = await conn.fetchval(
-            "SELECT 1 FROM agent_versions WHERE version_id = $1 AND status = 'active'", body.agent_version_id
+            "SELECT 1 FROM agent_versions v JOIN agent_identities i USING (org_id, version_id)"
+            " WHERE v.version_id = $1 AND v.status = 'active' AND i.status = 'active'",
+            body.agent_version_id,
         )
     if not known:
         raise PlatformError("FORBIDDEN", "unregistered agent version")
@@ -94,13 +172,13 @@ class RenewRequest(BaseModel):
 @app.post("/v1/token:renew")
 async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> TokenResponse:
     """A fresh token for an unfinished run, or one finished within a day (to learn from it), for the same user, merchant and agent only (ADR-0014)."""
-    if not hmac.compare_digest(x_service_key.encode(), env("SERVICE_KEY").encode()):
-        raise PlatformError("UNAUTHENTICATED", "invalid service key")
+    allow_service(x_service_key, f"renew:{body.purpose}")
     async with db.tx(body.org_id) as conn:
         row = await conn.fetchrow(
             "SELECT r.user_id, r.subtenant_id, r.version_id, u.roles, u.subtenant_ids FROM runs r"
             " JOIN users u USING (org_id, user_id) JOIN agent_versions v USING (org_id, version_id)"
-            " WHERE r.run_id = $1 AND CASE $2 WHEN 'continue' THEN r.status IN ('running','waiting')"
+            " JOIN agent_identities i USING (org_id, version_id)"
+            " WHERE i.status='active' AND r.run_id = $1 AND CASE $2 WHEN 'continue' THEN r.status IN ('running','waiting')"
             " ELSE r.status IN ('done','failed','waiting') AND r.updated_at > now() - interval '1 day' END AND v.status = 'active'",
             body.run_id,
             body.purpose,

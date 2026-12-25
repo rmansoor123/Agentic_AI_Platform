@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from common.auth import Claims, require_claims
+from common.auth import Claims, claims_for, require_claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
@@ -235,13 +235,14 @@ async def chat(
     async with db.tx(claims.org_id) as conn:
         candidates = await conn.fetch(
             "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
-            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5)"
+            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5) AND model_id <> ALL($6)"
             " ORDER BY (tier=$1) DESC, priority",
             hints.tier,
             hints.capability,
             models["residency"],
             definition["risk"]["data_classes"],
             models.get("fallbacks", []),
+            version["disabled_models"],
         )
     if not candidates:
         raise PlatformError(
@@ -276,13 +277,16 @@ class EmbedRequest(BaseModel):
 @app.post("/v1/embeddings")
 async def embeddings(
     body: EmbedRequest,
-    claims: Annotated[Claims, Depends(require_claims)],
+    claims: Annotated[Claims, Depends(claims_for("knowledge.search_knowledge", agents=True))],
     authorization: Annotated[str, Header()],
 ) -> dict[str, Any]:
     """For agents (search, memory) and administrators (ingestion). Text is masked like any other model input."""
     token, agent_id, team = authorization.split(" ", 1)[1], "platform", "platform"
     if claims.actor:
         version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
+        if model_off := env("EMBEDDING_MODEL") in version["disabled_models"]:
+            log.warning("embeddings refused: model switched off (%s)", model_off)
+            raise PlatformError("UNAVAILABLE", "the embedding model is switched off")
         agent_id, team = version["agent_id"], version["definition"]["metadata"]["owner_team"]
     elif "platform_admin" not in claims.roles:
         raise PlatformError("FORBIDDEN", "an agent or platform_admin is required")

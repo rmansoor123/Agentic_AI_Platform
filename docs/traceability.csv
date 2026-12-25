@@ -64,13 +64,13 @@ GW-F11,P2,M5,not-started,
 GW-N01,P1,M9,not-started,
 TOOL-F01,P0,M1,tested,tests/integration/test_tools.py::test_other_services_cannot_reach_mcp_servers_directly
 TOOL-F02,P0,M1,tested,tests/integration/test_tools.py::test_agent_sees_only_granted_tools
-TOOL-F03,P0,M3,not-started,
+TOOL-F03,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
 TOOL-F04,P0,M1,tested,tests/integration/test_tools.py::test_bad_arguments_never_reach_policy_or_the_server
 TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F06,P0,M3,not-started,
 TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads
 TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repeated_failures_only
-TOOL-F09,P1,M3,not-started,
+TOOL-F09,P1,M3,tested,tests/integration/test_trust.py::test_a_runaway_loop_is_throttled
 TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F11,P0,M4,not-started,
 TOOL-F12,P1,M6,not-started,
@@ -78,9 +78,9 @@ TOOL-F13,P1,M6,not-started,
 TOOL-F14,P1,M7,not-started,
 TOOL-F15,P2,M7,not-started,
 TOOL-N01,P1,M9,not-started,
-TRUST-F01,P0,M3,not-started,
-TRUST-F02,P0,M3,not-started,
-TRUST-F03,P0,M3,not-started,
+TRUST-F01,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere
+TRUST-F02,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
+TRUST-F03,P0,M3,tested,tests/integration/test_trust.py::test_expired_tokens_are_rejected_by_every_gateway
 TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers
 TRUST-F05,P0,M3,not-started,
 TRUST-F06,P0,M3,not-started,
@@ -102,7 +102,7 @@ TRUST-F27,P0,M6,not-started,
 TRUST-F28,P1,M7,not-started,
 TRUST-F29,P0,M4,not-started,
 TRUST-F30,P1,M5,not-started,
-TRUST-F31,P0,"M3 (basic), M5 (all)",not-started,
+TRUST-F31,P0,"M3 (basic), M5 (all)",tested,tests/integration/test_trust.py::test_switching_off_a_tool_and_a_model tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops tests/integration/test_trust.py::test_switching_off_a_tenant_and_the_way_back
 TRUST-F32,P1,"M6, M9",not-started,
 TRUST-N01,P1,M9,not-started,
 EVAL-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_eval_runs_from_the_api tests/unit/test_scoring.py::test_each_check_can_fail
@@ -128,10 +128,10 @@ OBS-F07,P0,M5,not-started,
 OBS-F08,P2,M5,not-started,
 OBS-N01,P2,M9,not-started,
 REG-F01,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
-REG-F02,P0,M3,not-started,
+REG-F02,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere tests/integration/test_trust.py::test_unregistered_agents_are_refused
 REG-F03,P0,M6,not-started,
 REG-F04,P1,M5,not-started,
-REG-F05,P0,M3,not-started,
+REG-F05,P0,M3,tested,tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops
 REG-F06,P1,M5,not-started,
 CHAN-F01,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F02,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
@@ -177,12 +177,12 @@ OPS-F04,P1,M5,not-started,
 OPS-F05,P2,M10,not-started,
 XC-SEC-01,P0,M3,not-started,
 XC-SEC-02,P0,M3,not-started,
-XC-SEC-03,P1,M3,not-started,
+XC-SEC-03,P1,M3,tested,tests/integration/test_trust.py::test_each_service_key_opens_only_its_own_doors
 XC-SEC-04,P1,M9,not-started,
 XC-SEC-05,P0,M0,tested,tests/integration/test_m0.py::test_secret_scan_blocks_a_committed_secret
 XC-SEC-06,P1,M0,tested,tests/unit/test_common.py::test_ci_scans_dependencies_and_containers
 XC-TEN-01,P0,M0,tested,tests/integration/test_m0.py::test_database_itself_isolates_tenants tests/unit/test_common.py::test_data_layer_rejects_missing_org tests/unit/test_common.py::test_every_table_has_org_id_and_rls tests/unit/test_common.py::test_services_cannot_bypass_the_data_layer
-XC-TEN-02,P0,M2,tested,tests/integration/test_memory.py::test_scopes_types_and_merchants_are_kept_apart
+XC-TEN-02,P0,M2,tested,tests/integration/test_isolation.py::test_conversations_belong_to_one_merchant tests/integration/test_isolation.py::test_a_run_cannot_be_started_on_another_merchants_session tests/integration/test_isolation.py::test_summaries_do_not_leak_into_another_merchants_context tests/integration/test_isolation.py::test_tool_tokens_reach_one_merchant_only tests/integration/test_isolation.py::test_notifications_and_learning_stay_with_their_merchant tests/integration/test_memory.py::test_scopes_types_and_merchants_are_kept_apart
 XC-TEN-03,P0,M8,not-started,
 XC-TEN-04,P1,M8,not-started,
 XC-TEN-05,P1,M8,not-started,

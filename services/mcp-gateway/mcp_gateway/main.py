@@ -11,6 +11,7 @@ import httpx
 import httpx2
 import jsonschema
 from common.auth import Claims, verify
+from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
@@ -23,6 +24,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from telemetry.redaction import redact
 from telemetry.setup import remote_trace, span
 
@@ -34,7 +36,9 @@ http: httpx.AsyncClient
 idem: Idempotency
 breaker: Breaker
 redis: Redis
+services: Services
 WRITE_TIERS = {"T2", "T3", "T4"}
+AGENT_PER_MINUTE, TOOL_PER_MINUTE = 300, 30
 
 
 def digest(value: Any) -> str:
@@ -44,7 +48,7 @@ def digest(value: Any) -> str:
 def caller(ctx: Any) -> tuple[Claims, str]:
     token = (ctx.request.headers.get("authorization") or "").removeprefix("Bearer ")
     claims = verify(token, env("JWT_PUBLIC_KEY"))
-    if not claims.actor:
+    if not claims.actor or claims.scopes:
         raise PlatformError("FORBIDDEN", "tools are only available to a registered agent acting for a user")
     return claims, token
 
@@ -69,11 +73,20 @@ async def version_of(claims: Claims, token: str) -> dict[str, Any]:
 
 
 async def list_tools(ctx: Any, _: Any) -> t.ListToolsResult:
-    version = await version_of(*caller(ctx))
+    claims, token = caller(ctx)
+    try:
+        version = await version_of(claims, token)
+    except PlatformError as exc:
+        if exc.code != "FORBIDDEN":
+            raise
+        return t.ListToolsResult(
+            tools=[]
+        )  # revoked or switched off: nothing to offer, and each call is denied
     return t.ListToolsResult(
         tools=[
             t.Tool(name=g["name"], description=g["description"], input_schema=g["input_schema"])
             for g in version["grants"]
+            if g["name"] not in version["disabled_tools"]
         ]
     )
 
@@ -85,6 +98,22 @@ async def invoke(grant: dict[str, Any], args: dict[str, Any], token: str) -> dic
     if result.is_error or not isinstance(result.structured_content, dict):
         raise PlatformError("UPSTREAM_ERROR", "the tool reported an error")
     return {k: v for k, v in result.structured_content.items() if k in grant["output_fields"]}
+
+
+async def too_many(claims: Claims, tool: str, limit: int) -> bool:
+    """Per agent across all merchants, and per tool for one merchant (TOOL-F09)."""
+    minute = int(time.time() // 60)
+    who = f"{claims.org_id}:{claims.actor}"
+    try:
+        for key, most in ((who, AGENT_PER_MINUTE), (f"{who}:{claims.subtenant_id}:{tool}", limit)):
+            name = f"toolrate:{key}:{minute}"
+            count = await redis.incr(name)
+            await redis.expire(name, 120)
+            if count > most:
+                return True
+    except RedisError:
+        return False  # reads still work without Redis; writes are refused by idempotency
+    return False
 
 
 async def run(
@@ -103,6 +132,10 @@ async def run(
     grant = next((g for g in version["grants"] if g["name"] == name), None)
     if grant is None:
         return {"outcome": "denied", "reasons": ["not_granted"]}
+    if name in version["disabled_tools"]:
+        return {"outcome": "denied", "reasons": ["tool_disabled"]}
+    if await too_many(claims, name, grant["constraints"].get("max_per_minute", TOOL_PER_MINUTE)):
+        return {"outcome": "rate_limited"}
     errors = [
         f"{'/'.join(map(str, e.path)) or 'arguments'}: failed {e.validator}"
         for e in jsonschema.Draft202012Validator(grant["input_schema"]).iter_errors(args)
@@ -186,6 +219,8 @@ async def run(
     breaker_key = f"{claims.org_id}:{name}"
     if await breaker.is_open(breaker_key):
         return policy | {"outcome": "circuit_open"}
+    # The server gets a token for this tool and this merchant only, never the agent's own (TOOL-F03).
+    tool_token = await services.exchange(token, tool=name)
     if write:
         prior = await idem.begin(redis_key, digest([name, args]))
         if prior.status == "conflict":
@@ -195,7 +230,7 @@ async def run(
         if prior.status == "done" and prior.result is not None:
             return policy | prior.result | {"replayed": True}
     try:
-        result: dict[str, Any] = {"outcome": "success", "result": await invoke(grant, args, token)}
+        result: dict[str, Any] = {"outcome": "success", "result": await invoke(grant, args, tool_token)}
         await breaker.record(breaker_key, ok=True)
     except Exception:
         await breaker.record(breaker_key, ok=False)
@@ -252,7 +287,8 @@ mcp_app = server.streamable_http_app(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db, http, idem, breaker, redis
+    global db, http, idem, breaker, redis, services
+    services = Services(timeout_s=5)
     db = await TenantDB.connect(env("DATABASE_URL"))
     http = httpx.AsyncClient(timeout=5)
     redis = Redis.from_url(env("REDIS_URL"), socket_timeout=2, socket_connect_timeout=2)
@@ -261,6 +297,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
     await redis.aclose()
     await http.aclose()
+    await services.close()
     await db.close()
 
 

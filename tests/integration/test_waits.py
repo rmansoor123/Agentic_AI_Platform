@@ -83,7 +83,7 @@ async def test_event_without_a_real_release_promises_nothing(held):
         ).status_code == 401
         for _ in range(2):  # repeating a wake is harmless
             r = await c.post(
-                RUNTIME + "/v1/runs:wake", json=body, headers={"X-Service-Key": os.environ["SERVICE_KEY"]}
+                RUNTIME + "/v1/runs:wake", json=body, headers={"X-Service-Key": os.environ["SVC_KEY_WORKER"]}
             )
             assert r.status_code == 202
     run = await ended(held, ids["run_id"])

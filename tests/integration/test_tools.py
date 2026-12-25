@@ -37,13 +37,20 @@ async def user_token(user="usr_maria", subtenant="mer_maria_bakery"):
     return r.json()["access_token"]
 
 
+async def exchange(token, service="CHANNEL", **body):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Service-Key": os.environ.get(f"SVC_KEY_{service}", service),
+    }
+    async with httpx.AsyncClient() as c:
+        return await c.post(IDENTITY + "/v1/token:exchange", json=body, headers=headers)
+
+
 async def agent_token(user="usr_maria"):
     token = await user_token(user)
     async with httpx.AsyncClient() as c:
         agents = (await c.get(REGISTRY + "/v1/agents", headers={"Authorization": f"Bearer {token}"})).json()
-    r = await post(
-        IDENTITY,
-        "/v1/token:exchange",
+    r = await exchange(
         token,
         agent_version_id=next(a["version_id"] for a in agents if a["name"] == "merchant-support"),
     )
@@ -228,7 +235,7 @@ async def test_registry_rules():
         assert (await post(REGISTRY, path, admin, semver="1", definition=bad)).status_code == 422
     unknown = definition | {"tools": ["no.such_tool"]}
     assert (await post(REGISTRY, path, admin, semver="1", definition=unknown)).status_code == 422
-    r = await post(IDENTITY, "/v1/token:exchange", await user_token(), agent_version_id="ver_unregistered")
+    r = await exchange(await user_token(), agent_version_id="ver_unregistered")
     assert r.status_code == 403
 
 
@@ -260,7 +267,12 @@ def test_other_services_cannot_reach_mcp_servers_directly():
 @pytest.mark.req("INFRA-F02")
 async def test_seed_is_idempotent(owner):
     # make integration seeds twice before the tests run.
-    assert await owner.fetchval("SELECT count(*) FROM agent_versions WHERE org_id='org_demo'") == 3
+    assert (
+        await owner.fetchval(
+            "SELECT count(*) FROM agent_versions JOIN agents USING (org_id, agent_id) WHERE name LIKE 'merchant-support%'"
+        )
+        == 3
+    )
     assert (
         await owner.fetchval("SELECT count(*) FROM mock_devices WHERE subtenant_id='mer_maria_bakery'") == 3
     )
