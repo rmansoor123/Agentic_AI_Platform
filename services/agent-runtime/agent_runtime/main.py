@@ -1,13 +1,14 @@
 """Runs agent graphs. State is checkpointed (encrypted) in Postgres; progress goes out on a Redis stream."""
 
 import asyncio
+import hmac
 import importlib
 import json
 import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from common.auth import Claims, require_claims, verify
 from common.clients import Services
@@ -17,6 +18,7 @@ from common.events import Publisher
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
+from common.waits import Wait, start_wait
 from fastapi import Depends, FastAPI, Header
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
@@ -28,6 +30,7 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 from schemas.envelope import Envelope
 from telemetry.setup import request_trace, span
+from temporalio.client import Client
 
 log = logging.getLogger("agent-runtime")
 db: TenantDB
@@ -35,6 +38,7 @@ services: Services
 redis: Redis
 saver: AsyncPostgresSaver
 events: Publisher
+temporal: Client
 tasks: set[asyncio.Task[None]] = set()
 LEASE_S, MAX_RECOVERIES, HISTORY_MESSAGES = 15, 3, 60
 RECOVER = object()  # start value meaning: continue from the last checkpoint
@@ -42,7 +46,7 @@ RECOVER = object()  # start value meaning: continue from the last checkpoint
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db, services, redis, saver, events
+    global db, services, redis, saver, events, temporal
     db, services = await TenantDB.connect(env("DATABASE_URL")), Services(timeout_s=100)
     redis = Redis.from_url(env("REDIS_URL"), decode_responses=True)
     pool = AsyncConnectionPool(
@@ -59,6 +63,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await pool.open()
     serde = EncryptedSerializer.from_pycryptodome_aes(key=bytes.fromhex(env("CHECKPOINT_KEY")))
     saver = AsyncPostgresSaver(pool, serde=serde)  # type: ignore[arg-type]
+    temporal = await Client.connect(env("TEMPORAL_ADDRESS"))
     events = Publisher()
     await events.start()
     sweeper = asyncio.create_task(sweep())
@@ -123,7 +128,7 @@ async def keep_lease(org_id: str, run_id: str) -> None:
             log.exception("could not extend the lease of %s", run_id)
 
 
-async def advance(graph: Any, config: Any, start: Any, token: str) -> dict[str, Any]:
+async def advance(graph: Any, config: Any, start: Any, token: str, wake: str | None) -> dict[str, Any]:
     """Run the graph from the beginning, from an answer, or from wherever a crash left it."""
     if start is not RECOVER:
         return dict(await graph.ainvoke(start, config))
@@ -134,6 +139,8 @@ async def advance(graph: Any, config: Any, start: Any, token: str) -> dict[str, 
         return dict(saved.values)
     state = dict(await graph.ainvoke(None, config))
     if waiting := state.get("__interrupt__"):
+        if waiting[0].value.get("kind") == "event":
+            return dict(await graph.ainvoke(Command(resume=json.loads(wake)), config)) if wake else state
         # The user may have answered just before the crash. They must not be asked twice.
         request_id = waiting[0].value["request_id"]
         approval = await services.call("GET", "APPROVAL", f"/v1/requests/{request_id}", token)
@@ -168,29 +175,7 @@ async def execute(
                 json.dumps(attempts),
             )
 
-    async def finish(outcome: str, answer: str, error: str | None = None) -> None:
-        async with db.tx(claims.org_id) as conn:
-            # One transaction, and only from "running": a run is answered exactly once.
-            mine = await conn.fetchval(
-                "UPDATE runs SET status=$2, outcome=$3, answer=$4, error=$5, attempts=$6, waiting_for=NULL,"
-                " lease_until=NULL, updated_at=now() WHERE run_id=$1 AND status='running' RETURNING run_id",
-                run["run_id"],
-                "failed" if outcome == "failed" else "done",
-                outcome,
-                answer,
-                error,
-                json.dumps(attempts),
-            )
-            if mine is None:
-                return
-            await conn.execute(
-                "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,'assistant',$5)",
-                claims.org_id,
-                new_id("msg"),
-                envelope.session_id,
-                envelope.trace_id,
-                answer,
-            )
+    async def stream_answer(outcome: str, answer: str, error: str | None) -> None:
         if outcome != "resolved":
             tried = ", ".join(f"{a['tool']} ({a['outcome']})" for a in attempts) or "nothing yet"
             await emit(
@@ -202,11 +187,47 @@ async def execute(
         ):  # already screened, so streaming cannot leak unscreened text
             await emit("token", {"text": word})
         await emit("done", {"run_id": run["run_id"], "outcome": outcome, "trace_id": envelope.trace_id})
+
+    async def finish(
+        outcome: str, answer: str, error: str | None = None, waiting_for: str | None = None
+    ) -> None:
+        """Deliver the answer. With waiting_for the run stays open and may deliver one more, later."""
+        async with db.tx(claims.org_id) as conn:
+            # One transaction, and only from "running": a run is answered exactly once.
+            mine = await conn.fetchval(
+                "UPDATE runs SET status=$2, outcome=$3, answer=$4, error=$5, attempts=$6, waiting_for=$7,"
+                " lease_until=NULL, updated_at=now() WHERE run_id=$1 AND status='running' RETURNING run_id",
+                run["run_id"],
+                "waiting" if waiting_for else "failed" if outcome == "failed" else "done",
+                outcome,
+                answer,
+                error,
+                json.dumps(attempts),
+                waiting_for,
+            )
+            if mine is None:
+                return
+            await conn.execute(
+                "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,'assistant',$5)",
+                claims.org_id,
+                new_id("msg"),
+                envelope.session_id,
+                envelope.trace_id,
+                answer,
+            )
+        later = run["outcome"] is not None  # the user already got an answer to this run
+        if later:
+            await emit(
+                "card", {"card_type": "info", "title": "Text message sent", "body": answer, "citations": []}
+            )
+        else:
+            await stream_answer(outcome, answer, error)
         event = {
             "org_id": claims.org_id,
             "run_id": run["run_id"],
             "trace_id": envelope.trace_id,
             "outcome": outcome,
+            "phase": "later" if later else "answer",
         }
         try:
             await events.publish("interactions.completed", event)
@@ -245,9 +266,25 @@ async def execute(
         try:
             if run["recoveries"] > MAX_RECOVERIES:
                 raise StopRun("too_many_restarts")
-            state = await advance(load_graph(definition), config, start, token)
+            state = await advance(load_graph(definition), config, start, token, run["wake"])
             if waiting := state.get("__interrupt__"):
                 request = waiting[0].value
+                if request.get("kind") == "event":
+                    # The wait exists before the run says it is waiting, so a crash in between cannot lose it.
+                    hours = float(request["deadline_hours"])
+                    await start_wait(
+                        temporal,
+                        Wait(
+                            claims.org_id, run["run_id"], request["event"], request["key"], int(hours * 3600)
+                        ),
+                    )
+                    s.set_attribute("langfuse.trace.output", state["answer"])
+                    await finish(
+                        "escalated" if state.get("escalated") else "resolved",
+                        state["answer"],
+                        waiting_for=f"event:{request['event']}:{request['key']}",
+                    )
+                    return
                 await wait_for(request["request_id"])
                 await emit(
                     "confirmation_request",
@@ -261,7 +298,10 @@ async def execute(
                 )
                 return
             s.set_attribute("langfuse.trace.output", state["answer"])
-            await finish("escalated" if state.get("escalated") else "resolved", state["answer"])
+            if not state["answer"].strip():
+                raise StopRun("empty_answer")
+            outcome = state.get("outcome") or ("escalated" if state.get("escalated") else "resolved")
+            await finish(outcome, state["answer"])
         except StopRun as stop:
             s.set_attribute("run.stopped", stop.reason)
             await finish("escalated", stop.user_message, stop.reason)
@@ -389,6 +429,42 @@ async def resume_run(body: ResumeRun, claims: Agent, authorization: Auth) -> dic
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
     launch(claims, token, dict(run), version["definition"], Command(resume=approval["status"]))
     return {"run_id": run["run_id"]}
+
+
+class Wake(BaseModel):
+    org_id: str
+    run_id: str
+    outcome: Literal["arrived", "timed_out"]
+    data: dict[str, Any] = {}
+
+
+@app.post("/v1/runs:wake", status_code=202)
+async def wake_run(body: Wake, x_service_key: Annotated[str, Header()]) -> dict[str, str]:
+    """A long wait ended. Only workflow-worker calls this. Repeating it is harmless."""
+    if not hmac.compare_digest(x_service_key.encode(), env("SERVICE_KEY").encode()):
+        raise PlatformError("UNAUTHENTICATED", "invalid service key")
+    async with db.tx(body.org_id) as conn:
+        row = await conn.fetchrow(
+            "UPDATE runs SET status='running', waiting_for=NULL, wake=$2, lease_until=now() + make_interval(secs => $3), updated_at=now()"
+            " WHERE run_id=$1 AND status='waiting' AND waiting_for LIKE 'event:%' RETURNING *",
+            body.run_id,
+            json.dumps({"outcome": body.outcome, "data": body.data}),
+            LEASE_S,
+        )
+        if row is None:
+            woken = await conn.fetchval("SELECT wake IS NOT NULL FROM runs WHERE run_id=$1", body.run_id)
+            if woken:
+                return {"run_id": body.run_id}
+            raise PlatformError("NOT_FOUND", "this run is not waiting for an event yet")
+    try:
+        token = await services.renew_run_token(body.org_id, body.run_id)
+        claims = verify(token, env("JWT_PUBLIC_KEY"))
+        version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
+    except PlatformError:
+        log.exception("woke %s but could not start it; the recovery sweep will", body.run_id)
+        return {"run_id": body.run_id}
+    launch(claims, token, dict(row), version["definition"], Command(resume=json.loads(row["wake"])))
+    return {"run_id": body.run_id}
 
 
 @app.get("/v1/runs/{run_id}")

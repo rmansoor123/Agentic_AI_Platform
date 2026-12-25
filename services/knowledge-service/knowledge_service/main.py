@@ -274,6 +274,8 @@ async def search(body: Search, claims: Caller, authorization: Auth) -> dict[str,
                 r["score"] = float(score)
         # An exact error-code match outranks anything that merely reads similarly.
         rows.sort(key=lambda r: (r["exact_code"], r["score"]), reverse=True)
+        if wanted and rows and rows[0]["exact_code"]:
+            rows = [r for r in rows if r["exact_code"]]  # an article about another code would only mislead
         s.set_attribute("results", [r["chunk_id"] for r in rows[: body.top_k]])
     return {
         "results": [

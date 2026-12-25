@@ -85,11 +85,9 @@ class AgentContext:
     ) -> dict[str, Any]:
         """One model call: context-service builds the briefing, model-gateway screens, routes and meters it."""
         e = self.envelope
-        ctx = await self._services.call(
-            "POST",
+        ctx = await self._retry(
             "CONTEXT",
             "/v1/context:assemble",
-            self.token,
             {
                 "org_id": e.org_id,
                 "subtenant_id": e.subtenant_id,
@@ -124,19 +122,22 @@ class AgentContext:
             ]
         if as_json:
             body["response_format"] = {"type": "json_object"}
+        out = await self._retry("MODEL", "/v1/chat/completions", body)
+        message: dict[str, Any] = out["choices"][0]["message"]
+        return message
+
+    async def _retry(self, service: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """A short outage of a platform service is retried; anything else ends the run and goes to a person."""
         for attempt in range(TOOL_RETRIES + 1):
             try:
-                out = await self._services.call("POST", "MODEL", "/v1/chat/completions", self.token, body)
-                message: dict[str, Any] = out["choices"][0]["message"]
-                return message
+                out: dict[str, Any] = await self._services.call("POST", service, path, self.token, body)
+                return out
             except PlatformError as exc:
                 if exc.code == "BUDGET_EXCEEDED":
                     raise StopRun("budget_exceeded") from exc
-                if (
-                    exc.code not in ("UPSTREAM_ERROR", "UNAVAILABLE", "RATE_LIMITED")
-                    or attempt == TOOL_RETRIES
-                ):
-                    raise StopRun(f"model_{exc.code.lower()}") from exc
+                temporary = exc.code in ("UPSTREAM_ERROR", "UNAVAILABLE", "RATE_LIMITED")
+                if not temporary or attempt == TOOL_RETRIES:
+                    raise StopRun(f"{service.lower()}_{exc.code.lower()}") from exc
                 await asyncio.sleep(0.5 * 2**attempt)
         raise AssertionError("unreachable")
 
@@ -173,6 +174,13 @@ class AgentContext:
                 await asyncio.sleep(0.5 * 2**attempt)
         self.attempts.append({"tool": name, "outcome": out["outcome"], "signature": signature})
         return out
+
+    async def notify(self, channel: str, text: str, *, key: str) -> str:
+        """Message the user outside the conversation. Screened first; the key makes a repeat harmless."""
+        text = await self.guard_output(text)
+        body = {"channel": channel, "body": text, "run_id": self.run_id, "idempotency_key": key}
+        await self._services.call("POST", "CHANNEL", "/v1/notifications", self.token, body)
+        return text
 
     async def _call_gateway(self, name: str, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.token}"}

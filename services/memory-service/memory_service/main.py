@@ -167,14 +167,16 @@ async def rewrite(
 async def learn(event: dict[str, Any]) -> None:
     """F4: one finished run becomes notes and facts. Handling the same run again does nothing."""
     org, run_id = event["org_id"], event["run_id"]
+    later = event.get("phase") == "later"  # a wait ended: note the result, but the user said nothing new
+    job = f"{run_id}/later" if later else run_id
     async with db.tx(org) as conn:
-        if await conn.fetchval("SELECT 1 FROM memory_jobs WHERE run_id=$1 AND status='done'", run_id):
+        if await conn.fetchval("SELECT 1 FROM memory_jobs WHERE run_id=$1 AND status='done'", job):
             return
         run = await conn.fetchrow("SELECT * FROM runs WHERE run_id=$1", run_id)
         if run is None:
             return
         await conn.execute(
-            "INSERT INTO memory_jobs (org_id, run_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", org, run_id
+            "INSERT INTO memory_jobs (org_id, run_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", org, job
         )
         said = await conn.fetchval(
             "SELECT content FROM messages WHERE trace_id=$1 AND role='user'", run["trace_id"]
@@ -187,13 +189,13 @@ async def learn(event: dict[str, Any]) -> None:
         keep: list[dict[str, Any]] = []
         base = {"subtenant_id": claims.subtenant_id}
         if "episodic" in policy.get("types", []) and claims.subtenant_id:
-            day = run["created_at"].date().isoformat()
+            day = (run["updated_at"] if later else run["created_at"]).date().isoformat()
             for note in rules.episodes(run["answer"] or "", day, words).values():
                 keep.append(base | {
                     "type": "episodic", "scope": "user", "scope_id": claims.sub, "text": note, "importance": 0.6,
                     "expires_days": policy.get("retention", {}).get("episodic_days", 730),
                 })  # fmt: skip
-        if "semantic" in policy.get("types", []) and claims.subtenant_id and said:
+        if "semantic" in policy.get("types", []) and claims.subtenant_id and said and not later:
             for f in rules.facts(await ask(EXTRACT, said, definition, run, token), said):
                 if reason := rules.refusal(f["text"], words):
                     decisions.append({"decision": "blocked", "reason": reason})  # never log the text itself
@@ -220,7 +222,7 @@ async def learn(event: dict[str, Any]) -> None:
     async with db.tx(org) as conn:
         await conn.execute(
             "UPDATE memory_jobs SET status='done', decisions=$2, updated_at=now() WHERE run_id=$1",
-            run_id,
+            job,
             json.dumps(decisions),
         )
 

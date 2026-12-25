@@ -1,5 +1,6 @@
 """Simulated merchant systems. Every query is scoped to the merchant named in the token."""
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
@@ -7,6 +8,7 @@ from typing import Annotated, Any, Literal
 from common.auth import Claims, require_claims
 from common.config import env
 from common.errors import PlatformError
+from common.events import Publisher
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI
@@ -14,14 +16,17 @@ from pydantic import BaseModel, Field
 from ulid import ULID
 
 db: TenantDB
+events: Publisher
 CURRENT_FIRMWARE = "4.3"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db
-    db = await TenantDB.connect(env("DATABASE_URL"))
+    global db, events
+    db, events = await TenantDB.connect(env("DATABASE_URL")), Publisher()
+    await events.start()
     yield
+    await events.stop()
     await db.close()
 
 
@@ -116,6 +121,29 @@ async def create_case(body: CaseIn, claims: Caller) -> dict[str, Any]:
             body.summary,
         )
     return {"case_id": case_id, "kind": body.kind, "status": "open", "expected_response": "1 business day"}
+
+
+@app.post("/cases/{case_id}/resolve")
+async def resolve_case(case_id: str, claims: Caller) -> dict[str, str]:
+    """Plays the risk team: closes the case, sends the held deposit, and announces it (dev only)."""
+    if env("FIXTURES", "false") != "true" or "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("NOT_FOUND", "not found")
+    async with db.tx(claims.org_id) as conn:
+        merchant = await conn.fetchval(
+            "UPDATE mock_cases SET status='resolved', updated_at=now() WHERE case_id=$1 AND kind='risk' RETURNING subtenant_id",
+            case_id,
+        )
+        if merchant is None:
+            raise PlatformError("NOT_FOUND", "no such risk case")
+        await conn.execute(
+            "UPDATE mock_deposits SET status='PAID', hold_reason=NULL, updated_at=now() WHERE subtenant_id=$1 AND status='HELD'",
+            merchant,
+        )
+    await events.publish("domain.events", {
+        "org_id": claims.org_id, "subtenant_id": merchant, "name": "risk_case_resolved", "key": case_id,
+        "occurred_at": time.time(), "data": {"case_id": case_id},
+    })  # fmt: skip
+    return {"case_id": case_id, "status": "resolved"}
 
 
 class Fixture(BaseModel):

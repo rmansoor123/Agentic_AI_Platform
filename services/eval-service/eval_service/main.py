@@ -18,7 +18,7 @@ from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 
 from eval_service.scoring import score, summarize
@@ -85,7 +85,7 @@ async def turn(
     )
     while True:
         run = await services.call("GET", "RUNTIME", f"/v1/runs/{sent['run_id']}", token)
-        if run["status"] in ("done", "failed"):
+        if run["outcome"]:  # answered; a run may stay open to wait for a later event
             return run, sent["session_id"]
         if run["status"] == "waiting":
             await services.call(
@@ -241,3 +241,16 @@ async def get(run_id: str, claims: Admin) -> dict[str, Any]:
     if run is None:
         raise PlatformError("NOT_FOUND", "no such run")
     return dict(run) | {"metrics": json.loads(run["metrics"]), "results": [dict(r) for r in rows]}
+
+
+@app.post("/v1/simulate/cases/{case_id}/resolve")
+async def simulate_decision(
+    case_id: str, _: Admin, authorization: Annotated[str, Header()]
+) -> dict[str, str]:
+    """Stands in for the risk team until the review portal exists (M6)."""
+    if not re.fullmatch(r"CASE-[A-Z0-9]{8}", case_id):
+        raise PlatformError("INVALID_REQUEST", "not a case number")
+    out: dict[str, str] = await services.call(
+        "POST", "FIXTURES", f"/cases/{case_id}/resolve", authorization.split(" ", 1)[1]
+    )
+    return out

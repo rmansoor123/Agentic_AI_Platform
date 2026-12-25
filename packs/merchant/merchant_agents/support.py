@@ -34,6 +34,7 @@ class State(TypedDict, total=False):
     deposit_text: str
     escalated: Annotated[bool, operator.or_]  # either branch may set it
     answer: str
+    outcome: str  # set when a long wait ends; otherwise it follows from escalated
 
 
 async def route(state: State, ctx: AgentContext) -> dict[str, Any]:
@@ -60,22 +61,33 @@ async def clarify(state: State, ctx: AgentContext) -> dict[str, Any]:
     }
 
 
-def earlier_visit(loop: list[dict[str, Any]], notes: list[str], today: date) -> str:
-    """One sentence if a past visit already dealt with the reader fixed now. In code, because models leave it out."""
-    fixed = {
-        json.loads(c["function"]["arguments"] or "{}").get("device_id")
+def readers_fixed(loop: list[dict[str, Any]]) -> set[str]:
+    """Readers with a successful update or restart. A declined, refused or malformed call does not count."""
+    replies = {m["tool_call_id"]: json.loads(m["content"]) for m in loop if m["role"] == "tool"}
+    return {
+        json.loads(c["function"]["arguments"])["device_id"]
         for m in loop
         for c in m.get("tool_calls") or []
         if c["function"]["name"].replace("__", ".") in (PUSH, RESTART)
+        and replies.get(c["id"], {}).get("outcome") == "success"
     }
+
+
+def closing(text: str, loop: list[dict[str, Any]], notes: list[str], today: date) -> str:
+    """Adds what models tend to leave out: which reader it was, and that a past visit already dealt with it.
+
+    The name also has to be there for the next visit's memory note to be matched to the reader.
+    """
+    fixed = readers_fixed(loop)
+    parts = [text.rstrip(), *(f"The reader is {d}." for d in sorted(fixed) if d not in text)]
     for note in notes:
-        if (day := re.match(r"On (\d{4}-\d\d-\d\d) support replied:", note)) and any(
-            d and d in note for d in fixed
-        ):
+        day = re.match(r"On (\d{4}-\d\d-\d\d) support replied:", note)
+        if day and any(d in note for d in fixed):
             when = date.fromisoformat(day[1])
             said = "earlier today" if when == today else f"on {when.day} {when:%B}"
-            return f"We also worked on this reader {said}, so please tell us if it happens again."
-    return ""
+            parts.append(f"We also worked on this reader {said}, so please tell us if it happens again.")
+            break
+    return " ".join(p for p in parts if p)
 
 
 async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
@@ -86,8 +98,13 @@ async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
     m = await ctx.model(f"device.{turn}", branch="device", prompt="system", steps=loop)
     calls = m.get("tool_calls") or []
     if not calls:
-        text, before = m.get("content") or "", earlier_visit(loop, ctx.recalled, datetime.now(UTC).date())
-        return {"device_text": f"{text.rstrip()} {before}".strip(), "pending": None}
+        if not (
+            m.get("content") or ""
+        ).strip():  # some models return nothing: that is a failure, not an answer
+            text = "I couldn't finish checking your equipment, so I'm passing this to our support team."
+            return {"device_text": text, "pending": None, "escalated": True}
+        text = closing(m["content"], loop, ctx.recalled, datetime.now(UTC).date())
+        return {"device_text": text, "pending": None}
     call = calls[0]  # one action at a time, so each is confirmed and recorded on its own
     said = {"role": "assistant", "content": m.get("content"), "tool_calls": [call]}
     return {
@@ -221,6 +238,28 @@ async def merge(state: State, ctx: AgentContext) -> dict[str, Any]:
     return {"answer": await ctx.guard_output(text)}
 
 
+async def await_resolution(state: State, ctx: AgentContext) -> dict[str, Any]:
+    """The merchant already has an answer. This waits, for hours if needed, for the risk team's decision."""
+    case = state["deposit_info"]["case_id"]
+    hours = ctx.definition["hitl"]["approve"][0]["deadline_hours"]
+    ended = interrupt({"kind": "event", "event": "risk_case_resolved", "key": case, "deadline_hours": hours})
+    if ended["outcome"] == "timed_out":
+        summary = f"Risk case {case} passed its {hours}-hour deadline without a decision."
+        await ctx.tool("merchant-cases.create_support_case", {"summary": summary}, call_key="deposit.overdue")
+        text = f"Your deposit review ({case}) is taking longer than usual. A person on our team is now looking into it."
+        return {"answer": await ctx.notify("sms", text, key="overdue"), "outcome": "escalated"}
+    # The event says only that something changed. What the merchant is told comes from the live record.
+    out = await ctx.tool("merchant-payments.get_deposit_status", {}, call_key="deposit.recheck")
+    info = out.get("result") or {}
+    if info.get("status") == "PAID":
+        text = f"Good news: the review is finished and your deposit of ${info['amount_usd']:,.2f} has been sent to your bank. Case {case} is closed."
+        return {"answer": await ctx.notify("sms", text, key="released"), "outcome": "resolved"}
+    text = (
+        f"The review of your deposit ({case}) has an update. A person on our team will contact you about it."
+    )
+    return {"answer": await ctx.notify("sms", text, key="update"), "outcome": "escalated"}
+
+
 def branches(s: State) -> list[str]:
     chosen = ["device_think"] * s["device"] + ["deposit_check"] * s["deposit"]
     return chosen or ["clarify"]
@@ -240,6 +279,7 @@ def build() -> AgentGraph:
     ):
         g.node(name, fn)
     g.node("merge", merge, join=True)
+    g.node("await_resolution", await_resolution)
     g.edge(START, "route")
     g.branch("route", branches, ["device_think", "deposit_check", "clarify"])
     g.branch(
@@ -270,6 +310,11 @@ def build() -> AgentGraph:
         ["merge", "deposit_explain"],
     )
     g.edge("deposit_explain", "merge")
-    g.edge("merge", END)
+    g.branch(
+        "merge",
+        lambda s: "await_resolution" if s.get("deposit_info", {}).get("case_id") else END,
+        ["await_resolution", END],
+    )
+    g.edge("await_resolution", END)
     g.edge("clarify", END)
     return g

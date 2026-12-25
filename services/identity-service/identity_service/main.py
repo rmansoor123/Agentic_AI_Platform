@@ -101,7 +101,7 @@ async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> 
             "SELECT r.user_id, r.subtenant_id, r.version_id, u.roles, u.subtenant_ids FROM runs r"
             " JOIN users u USING (org_id, user_id) JOIN agent_versions v USING (org_id, version_id)"
             " WHERE r.run_id = $1 AND CASE $2 WHEN 'continue' THEN r.status IN ('running','waiting')"
-            " ELSE r.status IN ('done','failed') AND r.updated_at > now() - interval '1 day' END AND v.status = 'active'",
+            " ELSE r.status IN ('done','failed','waiting') AND r.updated_at > now() - interval '1 day' END AND v.status = 'active'",
             body.run_id,
             body.purpose,
         )

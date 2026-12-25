@@ -81,7 +81,7 @@ async def test_maria_end_to_end(owner):
         "SELECT case_id FROM mock_cases WHERE kind='risk' ORDER BY created_at DESC LIMIT 1"
     )
     assert case in text
-    assert not any(bad in text.lower() for bad in ("arrive", "risk", "fraud", "0.71"))
+    assert not any(bad in text.lower() for bad in ("arrive", "risk", "fraud", "0.71", "upset", "frustrat"))
     tools = [
         r["tool"].split(".")[1]
         for r in await owner.fetch(

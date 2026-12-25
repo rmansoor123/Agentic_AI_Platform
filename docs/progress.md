@@ -17,7 +17,7 @@ Demo: `make down && make up`, then `curl localhost:18001/healthz`.
 - Sign-in is a passwordless stub (`AUTH_DEV_MODE`), replaced by OIDC in M3.
 - Containers join the stack when first needed (ADR-0008).
 
-## M1 Thin slice: done, 2026-12-25. Waiting for the owner's review.
+## M1 Thin slice: done, 2026-12-25. Reviewed.
 
 Demo: `make demo-m1`, then the steps in README.md.
 
@@ -51,4 +51,37 @@ router. Ollama latency was measured while another project shared it. Twenty case
 - Wording: the deposit reply can tell a calm merchant that they sound upset.
 - CI has not run on GitHub: the repo has no remote.
 
-Next: M2, runtime depth. Not started; CLAUDE.md says to wait for the owner.
+## M2 Runtime depth: done, 2026-12-25. Waiting for the owner's review.
+
+Demo: `make demo-m2`, then the steps in README.md.
+
+| Area | Requirements | Evidence |
+| --- | --- | --- |
+| Orchestration | ORCH-F02-F04, F06 | Six templates; runtime killed mid-run twice; wait survives restarting runtime, worker and Temporal |
+| Context | CTX-F03-F08, F11 | Budgets, reranking, isolation, freshness marks, summaries, stable prefix, glossary |
+| Memory | MEM-F01-F07 | Second visit recalls the first; account numbers and claims of authority are refused |
+| Knowledge | KNOW-F01-F08 | Exact error code first, with citations; restricted text never returned |
+| Resilience | GW-F04, TOOL-F08 | Provider outage falls back within the request; failing tool is cut off |
+| Channels, tenancy | CHAN-F08, XC-TEN-02 | Text to the mock inbox; merchants kept apart |
+
+### Eval results, support-golden@v0 (20 cases)
+
+| Models | Passed | Median | Cost per case |
+| --- | --- | --- | --- |
+| Mix | 20, 20 | 5.7-7.2 s | $0.0002 |
+| OpenAI only | 20 | 4.8 s | $0.0003 |
+| Ollama only | 14 | 8.9 s | $0 |
+
+These cases were used while tuning prompts, so they show no regression rather than quality on new questions. M4 adds
+unseen and adversarial sets. The Ollama run is from before empty replies were escalated.
+
+### Known gaps
+- If OpenAI is down, tool use falls back to Ollama, which passed 14 of 20 cases.
+- An event lost between the runtime and the bus means one visit is not remembered (outbox: M9).
+- The event bus has no authentication on the private network (M3, M9).
+- Memory uses our own engine, not Mem0 (ADR-0015); the reranker is smaller than the spec's default (ADR-0013).
+- The risk team is a command until the review portal (M6). Texts go to a mock inbox.
+- Token renewal uses one key shared by three services until M3 (ADR-0014).
+- Latency targets are measured in M9. CI has not run on GitHub: the repo has no remote.
+
+Next: M3, trust and access. Not started; CLAUDE.md says to wait for the owner.

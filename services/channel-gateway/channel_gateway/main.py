@@ -276,4 +276,52 @@ async def messages(session_id: str, claims: User) -> list[dict[str, Any]]:
     return json.loads(json.dumps(await history(claims, session_id)))  # type: ignore[no-any-return]
 
 
+class Notification(BaseModel):
+    channel: Literal["sms", "email"]
+    body: str = Field(min_length=1, max_length=480)
+    run_id: str
+    idempotency_key: str
+
+
+@app.post("/v1/notifications", status_code=201)
+async def notify(
+    body: Notification, claims: Annotated[Claims, Depends(require_claims)], authorization: Auth
+) -> dict[str, str]:
+    """Agents only, to their own user, on channels their definition lists. Delivery is a mock inbox (CHAN-F08)."""
+    if not claims.actor:
+        raise PlatformError("FORBIDDEN", "only an agent can send notifications")
+    version = await services.call(
+        "GET", "REGISTRY", f"/v1/versions/{claims.actor}", authorization.split(" ", 1)[1]
+    )
+    if body.channel not in version["definition"].get("channels", {}).get("notifications", []):
+        raise PlatformError("POLICY_DENIED", f"this agent may not send {body.channel}")
+    async with db.tx(claims.org_id) as conn:
+        owned = await conn.fetchval(
+            "SELECT 1 FROM runs WHERE run_id=$1 AND user_id=$2 AND version_id=$3",
+            body.run_id,
+            claims.sub,
+            claims.actor,
+        )
+        if not owned:
+            raise PlatformError("NOT_FOUND", "no such run")
+        await conn.execute(
+            "INSERT INTO notifications (org_id, notification_id, subtenant_id, user_id, channel, body, run_id, idempotency_key)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id, run_id, idempotency_key) DO NOTHING",
+            claims.org_id, new_id("ntf"), claims.subtenant_id, claims.sub, body.channel, body.body, body.run_id, body.idempotency_key,
+        )  # fmt: skip
+    return {"status": "sent"}
+
+
+@app.get("/v1/notifications")
+async def inbox(claims: User) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT channel, body, created_at FROM notifications WHERE user_id=$1 AND subtenant_id IS NOT DISTINCT FROM $2"
+            " ORDER BY created_at DESC LIMIT 20",
+            claims.sub,
+            claims.subtenant_id,
+        )
+    return [dict(r) for r in rows]
+
+
 app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))

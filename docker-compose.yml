@@ -12,7 +12,9 @@ services:
     image: pgvector/pgvector:pg16
     networks: [default, tools]
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g
+    # Shared with Langfuse and Temporal, whose own pools are capped below so they cannot starve the platform.
+    command: ["postgres", "-c", "max_connections=250"]
     environment:
       POSTGRES_USER: platform_owner
       POSTGRES_DB: platform
@@ -52,6 +54,7 @@ services:
     command: ["python", "scripts/migrate.py"]
     environment:
       OWNER_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
@@ -188,6 +191,8 @@ services:
       MODEL_URL: http://model-gateway:8000
       MCP_GATEWAY_URL: http://mcp-gateway:8000/mcp
       KAFKA_BROKERS: redpanda:9092
+      TEMPORAL_ADDRESS: temporal:7233
+      CHANNEL_URL: http://channel-gateway:8000
       AGENT_PACKAGES: merchant_agents
       CHECKPOINT_KEY: ${CHECKPOINT_KEY:?run make env}
       SERVICE_KEY: ${SERVICE_KEY}
@@ -195,6 +200,7 @@ services:
     ports: ["127.0.0.1:${PORT_RUNTIME:-18009}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_healthy}
       redpanda: {condition: service_healthy}
     healthcheck: *health
   channel-gateway:
@@ -235,7 +241,7 @@ services:
     mem_limit: 2g   # Node takes half as heap by default, and it crashes at 500 MB
     environment: &langfuse-env
       NODE_OPTIONS: --max-old-space-size=1400
-      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?run make env}@postgres:5432/langfuse
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?run make env}@postgres:5432/langfuse?connection_limit=10
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
       CLICKHOUSE_USER: langfuse
@@ -305,6 +311,40 @@ services:
     command: [redpanda, start, --mode=dev-container, --smp=1, --memory=512M, "--kafka-addr=0.0.0.0:9092", "--advertise-kafka-addr=redpanda:9092"]
     volumes: ["redpandadata:/var/lib/redpanda/data"]
     healthcheck: {test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"], interval: 3s, retries: 30}
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal_svc
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD}
+      SQL_MAX_CONNS: 8
+      SQL_VIS_MAX_CONNS: 4
+    ports: ["127.0.0.1:${PORT_TEMPORAL:-18033}:7233"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "temporal --address $$(hostname -i):7233 operator namespace describe default"]
+      interval: 5s
+      start_period: 60s
+      retries: 20
+  workflow-worker:
+    <<: *service
+    command: ["uvicorn", "workflow_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      SERVICE_KEY: ${SERVICE_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      KAFKA_BROKERS: redpanda:9092
+      TEMPORAL_ADDRESS: temporal:7233
+      RUNTIME_URL: http://agent-runtime:8000
+    depends_on:
+      temporal: {condition: service_healthy}
+      redpanda: {condition: service_healthy}
+    healthcheck: *health
   memory-service:
     <<: *service
     command: ["uvicorn", "memory_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -364,12 +404,14 @@ services:
     command: ["uvicorn", "merchant_mock_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       FIXTURES: ${AUTH_DEV_MODE:-false}   # eval merchants, dev only
+      KAFKA_BROKERS: redpanda:9092
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
     networks: [tools]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
     healthcheck: *health
   merchant-devices:
     <<: *service

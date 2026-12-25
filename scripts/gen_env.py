@@ -22,6 +22,7 @@ lines = {
         k: secrets.token_hex(24)
         for k in ("LANGFUSE_DB_PASSWORD", "LANGFUSE_SALT", "CLICKHOUSE_PASSWORD", "MINIO_PASSWORD")
     },
+    "TEMPORAL_DB_PASSWORD": secrets.token_hex(24),
     "POSTGRES_PASSWORD": secrets.token_hex(24),
     "APP_DB_PASSWORD": secrets.token_hex(24),
     "JWT_PRIVATE_KEY": b64(key.private_bytes_raw()),

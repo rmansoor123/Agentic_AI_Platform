@@ -36,7 +36,7 @@ async def ingest(admin, doc_id, text, ctype="text/markdown", collection="merchan
 @pytest.mark.parametrize("query", ["Flex error E-204", "what does e204 mean"])
 async def test_exact_code_comes_first_with_a_citation(query):
     results = (await search(await agent_token(), query)).json()["results"]
-    assert results[0]["citation"]["uri"] == "kb://help-center/kb_e204"
+    assert {r["citation"]["uri"] for r in results} == {"kb://help-center/kb_e204"}  # and no other code
     assert all(set(r["citation"]) == {"title", "section", "uri", "last_updated"} for r in results)
 
 

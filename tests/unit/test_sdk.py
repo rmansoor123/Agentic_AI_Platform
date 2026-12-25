@@ -110,3 +110,21 @@ async def test_failures_are_retried_twice_then_escalated(monkeypatch):
     ctx._call_gateway = fails
     assert (await ctx.tool("a.b", {}, call_key="k"))["outcome"] == "unavailable"
     assert len(keys) == 3 and len(set(keys)) == 1  # every retry is the same action
+
+
+@pytest.mark.req("ORCH-F08")
+async def test_a_short_context_outage_does_not_end_the_run(monkeypatch):
+    async def no_wait(_):
+        pass
+
+    monkeypatch.setattr("platform_sdk.agent.asyncio.sleep", no_wait)
+    services, real, failures = FakeServices([{"content": "ok"}]), FakeServices.call, [1, 1]
+
+    async def flaky(self, method, service, path, token, body=None, **kw):
+        if service == "CONTEXT" and failures:
+            failures.pop()
+            raise PlatformError("UPSTREAM_ERROR", "x")
+        return await real(self, method, service, path, token, body, **kw)
+
+    monkeypatch.setattr(FakeServices, "call", flaky)
+    assert (await context(services).model("s", branch="b", prompt="p"))["content"] == "ok"

@@ -1,12 +1,12 @@
 id,priority,milestone,status,tests
 ORCH-F01,P0,M1,tested,tests/unit/test_sdk.py::test_only_sdk_graphs_from_installed_packs_load
-ORCH-F02,P0,M2,not-started,
-ORCH-F03,P0,M2,not-started,
-ORCH-F04,P0,M2,not-started,
+ORCH-F02,P0,M2,tested,tests/unit/test_patterns.py::test_workflow_runs_steps_in_order tests/unit/test_patterns.py::test_router_falls_back_on_an_unknown_route tests/unit/test_patterns.py::test_react_pauses_for_confirmation_then_acts_once tests/unit/test_patterns.py::test_react_stops_at_its_limit tests/unit/test_patterns.py::test_plan_and_execute_does_every_task_and_refuses_long_plans tests/unit/test_patterns.py::test_supervisor_delegates_until_finished_and_is_bounded tests/unit/test_patterns.py::test_event_driven_waits_for_an_event_or_the_deadline
+ORCH-F03,P0,M2,tested,tests/integration/test_recovery.py::test_killed_run_continues_without_repeating_actions tests/integration/test_recovery.py::test_only_unfinished_runs_can_renew_a_token
+ORCH-F04,P0,M2,tested,tests/integration/test_waits.py::test_release_reaches_maria_after_every_service_restarted tests/integration/test_waits.py::test_missed_deadline_goes_to_a_person
 ORCH-F05,P0,M1,tested,tests/unit/test_sdk.py::test_limits_stop_the_run tests/unit/test_sdk.py::test_budget_error_stops_without_a_retry
-ORCH-F06,P1,M2,not-started,
+ORCH-F06,P1,M2,tested,tests/integration/test_traces_and_evals.py::test_branches_overlap_in_time
 ORCH-F07,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
-ORCH-F08,P0,M1,tested,tests/unit/test_sdk.py::test_failures_are_retried_twice_then_escalated
+ORCH-F08,P0,M1,tested,tests/unit/test_sdk.py::test_failures_are_retried_twice_then_escalated tests/unit/test_sdk.py::test_a_short_context_outage_does_not_end_the_run
 ORCH-F09,P0,M7,not-started,
 ORCH-F10,P1,M7,not-started,
 ORCH-F11,P0,M4,not-started,
@@ -15,37 +15,37 @@ ORCH-N01,P1,M9,not-started,
 ORCH-N02,P1,M9,not-started,
 CTX-F01,P0,M1,tested,tests/integration/test_models.py::test_context_uses_pinned_prompt_branch_tools_and_is_logged tests/unit/test_context.py::test_sections_keep_their_order
 CTX-F02,P0,M1,tested,tests/integration/test_models.py::test_prompt_versions_are_immutable_and_pinned
-CTX-F03,P0,M2,not-started,
-CTX-F04,P0,M2,not-started,
-CTX-F05,P0,M2,not-started,
-CTX-F06,P1,M2,not-started,
-CTX-F07,P1,M2,not-started,
-CTX-F08,P1,M2,not-started,
+CTX-F03,P0,M2,tested,tests/unit/test_context.py::test_budget_is_never_exceeded_and_low_priority_goes_first tests/unit/test_context.py::test_old_tool_results_are_shortened_but_never_dropped
+CTX-F04,P0,M2,tested,tests/integration/test_memory.py::test_briefing_is_isolated_ranked_and_fresh
+CTX-F05,P0,M2,tested,tests/integration/test_memory.py::test_briefing_is_isolated_ranked_and_fresh tests/unit/test_context.py::test_branch_never_sees_another_branchs_sentences
+CTX-F06,P1,M2,tested,tests/integration/test_memory.py::test_briefing_is_isolated_ranked_and_fresh tests/unit/test_context.py::test_memory_is_marked_when_live_data_exists
+CTX-F07,P1,M2,tested,tests/integration/test_memory.py::test_long_history_becomes_a_summary
+CTX-F08,P1,M2,tested,tests/integration/test_memory.py::test_cache_hit_rate_is_reported tests/unit/test_context.py::test_prefix_is_identical_across_steps
 CTX-F09,P0,M1,tested,tests/unit/test_context.py::test_untrusted_text_is_wrapped_and_cannot_break_out tests/unit/test_context.py::test_pii_is_masked_everywhere
 CTX-F10,P0,M1,tested,tests/integration/test_models.py::test_context_uses_pinned_prompt_branch_tools_and_is_logged
-CTX-F11,P2,M2,not-started,
+CTX-F11,P2,M2,tested,tests/unit/test_context.py::test_glossary_has_only_terms_in_use
 CTX-N01,P1,M9,not-started,
-MEM-F01,P0,M2,not-started,
-MEM-F02,P0,M2,not-started,
-MEM-F03,P0,M2,not-started,
-MEM-F04,P0,M2,not-started,
-MEM-F05,P0,M2,not-started,
-MEM-F06,P1,M2,not-started,
-MEM-F07,P0,M2,not-started,
+MEM-F01,P0,M2,tested,tests/integration/test_memory.py::test_second_visit_remembers_the_first tests/integration/test_memory.py::test_people_control_their_own_memories
+MEM-F02,P0,M2,tested,tests/integration/test_memory.py::test_scopes_types_and_merchants_are_kept_apart
+MEM-F03,P0,M2,tested,tests/integration/test_memory.py::test_second_visit_remembers_the_first tests/unit/test_memory_rules.py::test_extracted_facts_must_come_from_the_message
+MEM-F04,P0,M2,tested,tests/integration/test_memory.py::test_changed_fact_updates_and_repeated_fact_is_ignored tests/unit/test_memory_rules.py::test_unusable_consolidation_output_adds
+MEM-F05,P0,M2,tested,tests/integration/test_memory.py::test_second_visit_remembers_the_first tests/unit/test_memory_rules.py::test_sensitive_and_authority_claims_are_refused
+MEM-F06,P1,M2,tested,tests/unit/test_memory_rules.py::test_system_of_record_facts_are_refused
+MEM-F07,P0,M2,tested,tests/unit/test_memory_rules.py::test_ranking_uses_similarity_age_and_importance
 MEM-F08,P0,M3,not-started,
 MEM-F09,P1,M3,not-started,
 MEM-F10,P2,M5,not-started,
 MEM-F11,P2,M6,not-started,
 MEM-N01,P1,M9,not-started,
 MEM-N02,P0,M8,not-started,
-KNOW-F01,P0,M2,not-started,
-KNOW-F02,P0,M2,not-started,
-KNOW-F03,P1,M2,not-started,
-KNOW-F04,P0,M2,not-started,
-KNOW-F05,P0,M2,not-started,
-KNOW-F06,P0,M2,not-started,
-KNOW-F07,P0,M2,not-started,
-KNOW-F08,P0,M2,not-started,
+KNOW-F01,P0,M2,tested,tests/integration/test_knowledge.py::test_restricted_text_is_never_returned
+KNOW-F02,P0,M2,tested,tests/integration/test_knowledge.py::test_html_is_chunked_by_section_and_scripts_are_dropped tests/unit/test_m2_parts.py::test_chunks_follow_sections_and_stay_small
+KNOW-F03,P1,M2,tested,tests/integration/test_knowledge.py::test_new_index_version_is_built_beside_the_old_one
+KNOW-F04,P0,M2,tested,tests/integration/test_knowledge.py::test_exact_code_comes_first_with_a_citation tests/integration/test_knowledge.py::test_meaning_is_matched_without_shared_words
+KNOW-F05,P0,M2,tested,tests/integration/test_knowledge.py::test_filters_apply_before_ranking
+KNOW-F06,P0,M2,tested,tests/integration/test_knowledge.py::test_restricted_text_is_never_returned
+KNOW-F07,P0,M2,tested,tests/integration/test_knowledge.py::test_exact_code_comes_first_with_a_citation
+KNOW-F08,P0,M2,tested,tests/integration/test_knowledge.py::test_agent_answers_from_a_cited_article
 KNOW-F09,P2,M4,not-started,
 KNOW-F10,P1,M3,not-started,
 KNOW-F11,P0,M4,not-started,
@@ -53,7 +53,7 @@ KNOW-N01,P1,M9,not-started,
 GW-F01,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
 GW-F02,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
 GW-F03,P0,M1,tested,tests/integration/test_models.py::test_budget_stops_the_run
-GW-F04,P0,M2,not-started,
+GW-F04,P0,M2,tested,tests/integration/test_models.py::test_provider_outage_falls_back_within_the_request
 GW-F05,P1,M8,not-started,
 GW-F06,P2,M5,not-started,
 GW-F07,P1,M5,not-started,
@@ -69,7 +69,7 @@ TOOL-F04,P0,M1,tested,tests/integration/test_tools.py::test_bad_arguments_never_
 TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F06,P0,M3,not-started,
 TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads
-TOOL-F08,P1,M2,not-started,
+TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repeated_failures_only
 TOOL-F09,P1,M3,not-started,
 TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F11,P0,M4,not-started,
@@ -140,7 +140,7 @@ CHAN-F04,P1,M7,not-started,
 CHAN-F05,P1,M7,not-started,
 CHAN-F06,P0,M7,not-started,
 CHAN-F07,P1,M7,not-started,
-CHAN-F08,P1,M2,not-started,
+CHAN-F08,P1,M2,tested,tests/integration/test_waits.py::test_release_reaches_maria_after_every_service_restarted
 CHAN-F09,P0,M1,tested,tests/integration/test_bakery.py::test_feedback_is_stored_with_the_trace
 CHAN-F10,P0,M5,not-started,
 CHAN-F11,P2,M10,not-started,
@@ -182,7 +182,7 @@ XC-SEC-04,P1,M9,not-started,
 XC-SEC-05,P0,M0,tested,tests/integration/test_m0.py::test_secret_scan_blocks_a_committed_secret
 XC-SEC-06,P1,M0,tested,tests/unit/test_common.py::test_ci_scans_dependencies_and_containers
 XC-TEN-01,P0,M0,tested,tests/integration/test_m0.py::test_database_itself_isolates_tenants tests/unit/test_common.py::test_data_layer_rejects_missing_org tests/unit/test_common.py::test_every_table_has_org_id_and_rls tests/unit/test_common.py::test_services_cannot_bypass_the_data_layer
-XC-TEN-02,P0,M2,not-started,
+XC-TEN-02,P0,M2,tested,tests/integration/test_memory.py::test_scopes_types_and_merchants_are_kept_apart
 XC-TEN-03,P0,M8,not-started,
 XC-TEN-04,P1,M8,not-started,
 XC-TEN-05,P1,M8,not-started,

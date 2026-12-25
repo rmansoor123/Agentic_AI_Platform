@@ -64,17 +64,34 @@ async def test_current_firmware_is_never_pushed_again():
     assert "not_needed" in out["loop"][-1]["content"]
 
 
-def test_earlier_visit_is_mentioned_only_for_the_same_reader():
+def test_closing_names_the_reader_and_recalls_only_the_same_one():
     from datetime import date
 
-    from merchant_agents.support import earlier_visit
+    from merchant_agents.support import closing
 
-    call = {
-        "function": {"name": "merchant-devices__push_firmware_update", "arguments": '{"device_id": "dev_a"}'}
-    }
-    loop, today = [{"role": "assistant", "tool_calls": [call]}], date(2026, 12, 25)
+    push = {"name": "merchant-devices__push_firmware_update", "arguments": '{"device_id": "dev_a"}'}
+    call = {"id": "1", "function": push}
+    reply = {"role": "tool", "tool_call_id": "1", "content": '{"outcome": "success"}'}
+    loop, today = [{"role": "assistant", "tool_calls": [call]}, reply], date(2026, 12, 25)
     note = "On 2026-12-01 support replied: I updated the reader dev_a."
-    assert "on 1 December" in earlier_visit(loop, [note], today)
+    assert closing("Fixed.", loop, [], today) == "Fixed. The reader is dev_a."
+    assert closing("dev_a is fixed.", loop, [note, note], today).count("on 1 December") == 1
+    assert closing("dev_a is fixed.", loop, [note.replace("dev_a", "dev_b")], today) == "dev_a is fixed."
+    assert closing("Charge it.", [], [note], today) == "Charge it."
+    broken = call | {"function": call["function"] | {"arguments": "{oops"}}
+    refused = reply | {"content": '{"outcome": "invalid_arguments"}'}
     assert (
-        earlier_visit(loop, [note.replace("dev_a", "dev_b")], today) == "" == earlier_visit([], [note], today)
+        closing("Sorry.", [{"role": "assistant", "tool_calls": [broken]}, refused], [note], today) == "Sorry."
     )
+
+
+async def test_an_empty_model_reply_goes_to_a_person():
+    from types import SimpleNamespace
+
+    from merchant_agents.support import device_think
+
+    async def nothing(*_, **__):
+        return {"content": "  "}
+
+    out = await device_think({"loop": []}, SimpleNamespace(model=nothing, recalled=[]))
+    assert out["escalated"] and "support team" in out["device_text"]

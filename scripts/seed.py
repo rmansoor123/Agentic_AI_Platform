@@ -52,11 +52,19 @@ async def records() -> None:
                 *row,
             )
         await c.execute(
-            "INSERT INTO mock_deposits (org_id,subtenant_id,business_date,amount_usd,status,hold_reason,internal_risk_score) VALUES ($1,$2,$3,1840.55,'HELD','RISK_REVIEW',0.71) ON CONFLICT (org_id,subtenant_id,business_date) DO UPDATE SET status='HELD'",
+            "INSERT INTO mock_deposits (org_id,subtenant_id,business_date,amount_usd,status,hold_reason,internal_risk_score) VALUES ($1,$2,$3,1840.55,'HELD','RISK_REVIEW',0.71) ON CONFLICT (org_id,subtenant_id,business_date) DO UPDATE SET status='HELD', hold_reason='RISK_REVIEW'",
             ORG,
             MER,
             date.today() - timedelta(days=1),
         )
+    # The demo starts fresh each time: Maria's shop is a first-time visitor and has not used today's update limit.
+    await c.execute("DELETE FROM memories WHERE org_id=$1 AND subtenant_id=$2", ORG, MER)
+    await c.execute(
+        "UPDATE tool_call_records SET created_at = created_at - interval '1 day' WHERE org_id=$1 AND subtenant_id=$2"
+        " AND tool LIKE '%push_firmware_update' AND created_at >= date_trunc('day', now())",
+        ORG,
+        MER,
+    )
     for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
         await c.execute(
             "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups)"
@@ -137,7 +145,7 @@ async def pack() -> None:
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.5.0", "definition": yaml.safe_load(path.read_text())},
+                json={"semver": "0.6.2", "definition": yaml.safe_load(path.read_text())},
             )
             print(path.stem, r.raise_for_status().json())
         # Same agent with one provider throughout, for `make eval` comparisons.
@@ -152,7 +160,7 @@ async def pack() -> None:
                 "models": models,
             }
             r = await c.post(
-                registry + "/v1/agents/versions", json={"semver": "0.5.0", "definition": variant}
+                registry + "/v1/agents/versions", json={"semver": "0.6.2", "definition": variant}
             )
             r.raise_for_status()
 
