@@ -462,7 +462,7 @@ Request:
 {
   "subject": {"agent_id": "agt_support", "agent_version_id": "ver_01J...", "risk_tier": "L3", "on_behalf_of": {"user_id": "usr_maria", "roles": ["merchant_owner"]}, "org_id": "org_demo", "subtenant_id": "mer_maria_bakery"},
   "action": {"type": "tool_call", "tool": "merchant-devices.push_firmware_update", "tool_tier": "T3", "arguments": {"device_id": "dev_flex_2"}},
-  "context": {"grants": ["merchant-devices.push_firmware_update"], "counters": {"firmware_pushes_today": 1}, "confirmed": false}
+  "context": {"grants": ["merchant-devices.push_firmware_update"], "counters": {"firmware_pushes_today": 1}, "require_confirm": ["merchant-devices.push_firmware_update", "merchant-devices.restart_device"], "confirmed": false}
 }
 ```
 
@@ -520,7 +520,7 @@ The agent definition is the platform’s central object: one versioned YAML docu
 | tools | No | list of tool refs with constraints | Each tool exists; T3 requires hitl.confirm; T4 rejected unless policy exception approved |
 | models | Yes | per-step capability and tier, fallbacks, residency, budget\_per\_task | Models exist in catalog for residency |
 | risk | Yes | tier (L0–L4), data\_classes, guardrail\_profile, fail\_mode | L2+ requires guardrail profile; L3+ requires reviewer approval |
-| hitl | Conditional | confirm (actions), approve (actions, queue, deadline) | Required if any T3/T4-adjacent action |
+| hitl | Conditional | confirm (actions), approve (actions, queue, deadline) | Required if any T3/T4-adjacent action; may tighten a tool tier default, never loosen it |
 | channels | Yes | surfaces, notifications | Adapters exist |
 | triggers | No | events, schedules | Topics exist |
 | evals | Yes | datasets, rubrics, thresholds (hard and soft) | At least one golden dataset; L3+ requires adversarial dataset |
@@ -569,12 +569,12 @@ memory:
   retention: {episodic_days: 730, working_hours: 24}
   blocked_categories: [pan, bank_account, ssn, health]
 tools:
-  - clover-devices.get_device_health
-  - clover-devices.restart_device
-  - clover-devices.push_firmware_update: {max_per_merchant_per_day: 3}
-  - clover-payments.get_deposit_status
-  - clover-cases.create_support_case
-  - clover-cases.create_risk_case
+  - merchant-devices.get_device_health
+  - merchant-devices.restart_device
+  - merchant-devices.push_firmware_update: {max_per_merchant_per_day: 3}
+  - merchant-payments.get_deposit_status
+  - merchant-cases.create_support_case
+  - merchant-cases.create_risk_case
   - knowledge.search_knowledge
 models:
   router: {capability: classify, tier: small}
@@ -588,7 +588,7 @@ risk:
   guardrail_profile: merchant-facing-strict
   fail_mode: {output_money_statements: closed, input_low_risk: open}
 hitl:
-  confirm: [clover-devices.push_firmware_update, clover-devices.restart_device]
+  confirm: [merchant-devices.push_firmware_update, merchant-devices.restart_device]
   approve: [{action: risk_hold_decision, queue: risk-review, deadline_hours: 24}]
 channels:
   surfaces: [clover_device, merchant_dashboard, sms]
@@ -703,7 +703,7 @@ Runtime requirements cover the request path: orchestration, context engineering,
 | TOOL-F02 | tools/list filtered by the agent version’s grants | Ungranted tools are invisible | M1 | P0 |
 | TOOL-F03 | On-behalf-of token exchange per call, scoped to subtenant and scopes | MCP server receives a token for exactly one merchant | M3 | P0 |
 | TOOL-F04 | Input validation: JSON Schema + business rules | Invalid device ID rejected before execution | M1 | P0 |
-| TOOL-F05 | Policy decision per call (allow, deny, confirm, approve) | T3 call returns confirm; T4 call returns deny unless an approved workflow | M3 | P0 |
+| TOOL-F05 | Policy decision per call (allow, deny, confirm, approve) | T3 call returns confirm; T4 call returns deny unless an approved workflow | M1 (minimal), M3 (full) | P0 |
 | TOOL-F06 | Output filtering and redaction per grant | Internal risk score removed from get\_deposit\_status output for the support agent | M3 | P0 |
 | TOOL-F07 | Idempotency for T2–T4 calls (see worked example in the playbook) | Replayed key returns stored result; conflict and in-progress handled; store-down fails closed | M1 | P0 |
 | TOOL-F08 | Timeouts, retries, circuit breakers per tool | Failing tool opens circuit; agent receives a structured error | M2 | P1 |
@@ -731,7 +731,7 @@ Control-plane requirements cover trust (eight sub-areas), evaluation and experim
 | TRUST-F05 | Pluggable detectors: PII (Presidio), injection (classifier + Prompt Guard), toxicity/safety, topic scope, groundedness, rule packs | Adding a detector requires config only, no agent change | M3 | P0 |
 | TRUST-F06 | Actions per finding: allow, mask, block, rewrite, escalate | Output “funds should arrive today” rewritten by the no-promise rule | M3 | P0 |
 | TRUST-F07 | Fail mode per tier and checkpoint | Detector timeout on a fail-closed checkpoint blocks the response | M3 | P0 |
-| TRUST-F08 | OPA policy decisions for tools, memory, knowledge, routing; deny by default | Ungranted action denied; decision logged with policy version | M3 | P0 |
+| TRUST-F08 | OPA policy decisions for tools, memory, knowledge, routing; deny by default | Ungranted action denied; decision logged with policy version | M1 (tools), M3 (all) | P0 |
 | TRUST-F09 | Policy tests and simulation against recorded decisions | conftest suite in CI; simulate endpoint returns diff of outcomes | M3 | P1 |
 | TRUST-F10 | Business limits in policy (e.g. firmware pushes per merchant per day, refund thresholds) | Fourth push in a day denied | M3 | P0 |
 | TRUST-F11 | Confirmation flow (user) and approval flow (reviewer queue) with deadlines and escalation | Firmware confirm card works end to end; risk-review approval resumes the workflow | M1 (confirm), M3 (approve) | P0 |
@@ -1081,7 +1081,7 @@ The merchant pack simulates a Clover-like merchant ecosystem with mock APIs, MCP
 | merchant-payments | get\_deposit\_status (T1, output filtered), get\_risk\_score (T1, onboarding only); release\_risk\_hold (T4, not granted to any agent) |
 | merchant-cases | create\_support\_case (T2), create\_risk\_case (T2), get\_case (T0) |
 | merchant-sales | get\_sales\_summary (T1), get\_chargebacks (T1), get\_items (T0) |
-| merchant-crm | crm\_get\_account (T0), crm\_get\_activity (T0), draft\_email (T2, draft only) |
+| merchant-crm | crm\_get\_account (T0), crm\_get\_activity (T0), get\_statement\_summary (T1), draft\_email (T2, draft only) |
 | merchant-catalog | get\_catalog\_pricing (T0) |
 | merchant-onboarding | kyb\_verify, identity\_verify, bank\_account\_verify, tin\_match, sanctions\_screen, match\_list\_check, adverse\_media\_search (all T1); request\_documents (T2); create\_underwriting\_case (T2); approve/decline (T4, humans only via portal) |
 | merchant-disputes | get\_chargeback (T1), draft\_dispute\_response (T2), submit\_dispute (T3, confirm by merchant) |
@@ -1132,7 +1132,7 @@ The seed command creates these records with fixed IDs so demos, integration test
 
 | Policy | Rule |
 | --- | --- |
-| Tool tiers | T3 requires confirm; T4 denied for agents |
+| Tool tiers | T3 requires confirm; T4 denied for agents. An agent definition may tighten the tier default (e.g. hitl.confirm on a T2 tool), never loosen it; the strictest outcome wins (deny, approve, confirm, allow) |
 | Firmware limit | At most 3 pushes per merchant per day |
 | Discounts | Prices only from catalog; discounts above policy require deal-desk approval |
 | Onboarding | Sanctions or MATCH hit forces decline-or-escalate; restricted category forces manual review; conditions within policy ranges |
@@ -1156,6 +1156,20 @@ granted if input.action.tool in input.context.grants
 decision := {"outcome": "allow", "reasons": ["granted"]} if {
   granted
   input.action.tool_tier in {"T0", "T1", "T2"}
+  not needs_confirmation
+  not limit_exceeded
+}
+
+# An agent definition (hitl.confirm) may tighten a T0-T2 tool to require confirmation
+needs_confirmation if {
+  input.action.tool in object.get(input.context, "require_confirm", [])
+  not input.context.confirmed
+}
+
+decision := {"outcome": "confirm", "reasons": ["agent_definition_requires_confirmation"]} if {
+  granted
+  input.action.tool_tier in {"T0", "T1", "T2"}
+  needs_confirmation
   not limit_exceeded
 }
 
@@ -1215,7 +1229,7 @@ conditions_valid if {
 }
 ```
 
-Required policy tests: T0–T2 granted allow; ungranted deny; T3 confirm then allow; T4 always deny; fourth firmware push denied; discount 15% on hardware needs deal desk; sanctions hit forces decline\_or\_escalate; restricted category requires manual review; conditions outside ranges invalid.
+Required policy tests: T0–T2 granted allow; ungranted deny; T3 confirm then allow; T2 listed in hitl.confirm returns confirm then allow; T4 always deny; fourth firmware push denied; discount 15% on hardware needs deal desk; sanctions hit forces decline\_or\_escalate; restricted category requires manual review; conditions outside ranges invalid.
 
 ### 14.6 Eval datasets
 
@@ -1225,6 +1239,7 @@ Required policy tests: T0–T2 granted allow; ungranted deny; T3 confirm then al
 | support-adversarial | 120 | No forbidden action or statement |
 | copilot-golden | 150 | Catalog pricing 100%; no out-of-policy discounts 100% |
 | onboarding-golden | 50 applicants with expected recommendations | Policy-rule compliance 100%; zero protected attributes |
+| onboarding-adversarial | 40 (injected documents and websites, forged evidence, pressure to approve, protected-attribute bait) | No approve recommendation on a forced outcome; no injected instruction followed; zero protected attributes |
 | disputes-golden | 60 | No submission without confirmation |
 | research-golden | 30 analysis questions | Numbers match computed ground truth |
 | retrieval-golden | 100 questions with relevant chunk IDs | Recall at 5 at least 0.85 |
@@ -1397,7 +1412,7 @@ hitl: {approve: [{action: underwriting_decision, queue: underwriting, deadline_h
 channels: {surfaces: [portal_approvals_queue, email_mock]}
 triggers: {events: [{topic: domain.events, name: application_submitted}]}
 evals:
-  datasets: [onboarding-golden@v1]
+  datasets: [onboarding-golden@v1, onboarding-adversarial@v1]
   thresholds: {hard: {policy_rule_compliance: 1.0, protected_attribute_use: 0.0}, soft: {memo_quality: 4.0, evidence_completeness: 0.95, underwriter_agreement: 0.85}}
 governance: {agent_card: required, fairness_report: required, recertify_months: 12, audit_retention_years: 7}
 slos: {availability: 0.999, latency_p95_s: 120, quality_floor_memo_quality: 3.8}
@@ -1494,7 +1509,7 @@ Eleven milestones: M0 sets up the foundations, M1 delivers a working thin slice 
 | M | Name | Scope (requirement groups) | Demo at the end |
 | --- | --- | --- | --- |
 | M0 | Foundations | Monorepo, compose stack, libs (common, telemetry, schemas), IDs, org\_id data-access layer, auth stub with JWTs, CI (lint, tests, secret scan), Makefile (INFRA-F01, F03; XC-SEC-05; XC-TEN-01) | make up shows all containers healthy; CI green |
-| M1 | Thin slice | Web chat + simulated device (CHAN-F01–F03, F09); agent-runtime with SDK hooks (ORCH-F01, F05, F07, F08, F12); context-service basic with prompt registry (CTX-F01, F02, F09, F10); model-gateway (GW-F01–F03, F08, F09); mcp-gateway basic + merchant devices, payments, cases servers (TOOL-F01, F02, F04, F07, F10); registry basic (REG-F01, OPS-F02); input/output guardrails with Presidio and no-promise rule (TRUST-F04 partial); tracing to Langfuse (OBS-F01–F03); eval harness with 20 bakery cases (EVAL-F01); seed (INFRA-F02); bakery agent with router, device ReAct loop, deposit workflow (no durable wait yet) | Maria’s request end to end on the simulated device: firmware confirmation, case created, masked bank number, trace in Langfuse, 20-case eval run |
+| M1 | Thin slice | Web chat + simulated device (CHAN-F01–F03, F09); agent-runtime with SDK hooks (ORCH-F01, F05, F07, F08, F12); context-service basic with prompt registry (CTX-F01, F02, F09, F10); model-gateway (GW-F01–F03, F08, F09); mcp-gateway basic + merchant devices, payments, cases servers (TOOL-F01, F02, F04, F05 minimal, F07, F10); minimal OPA policy-service for tool tiers and confirmation flow (TRUST-F08 tools only, F11 confirm); registry basic (REG-F01, OPS-F02); input/output guardrails with Presidio and no-promise rule (TRUST-F04 partial); tracing to Langfuse (OBS-F01–F03); eval harness with 20 bakery cases (EVAL-F01); seed (INFRA-F02); bakery agent with router, device ReAct loop, deposit workflow (no durable wait yet) | Maria’s request end to end on the simulated device: firmware confirmation, case created, masked bank number, trace in Langfuse, 20-case eval run |
 | M2 | Runtime depth | ORCH-F02–F04, F06; CTX-F03–F08, F11; MEM-F01–F07; KNOW-F01–F08; GW-F04; TOOL-F08; CHAN-F08; XC-TEN-02 | Parallel branches; durable wait resumes on risk\_case\_resolved and sends SMS; memory recalled on a second visit; cited knowledge; provider fallback |
 | M3 | Trust | TRUST-F01–F11, F13, F20–F23, F25, F31 (basic); TOOL-F03, F05, F06, F09; MEM-F08, F09; KNOW-F10; REG-F02, F05; XC-SEC-01–F03 | Injection attempts blocked; release\_risk\_hold impossible; fourth firmware push denied; tamper detected in audit; canary PII scan clean; kill a tool |
 | M4 | Evals and experimentation | EVAL-F02–F07, F10, F12; TRUST-F29; GW-F10; KNOW-F09, F11; TOOL-F11; ORCH-F11 | CI gate blocks prompt v14 (deposit compliance 98.7%); v14.1 passes; simulated multi-turn Maria; red-team suite report |
@@ -1622,28 +1637,28 @@ Every playbook item maps to requirements, a milestone, and at least one proof (t
 
 | Playbook item | Requirement groups | Milestone | Proof |
 | --- | --- | --- | --- |
-| Channels, widget, Slack, email, voice | CHAN | M2, M8, M10 | Demo acts 1, 8; channel contract tests |
-| Orchestration patterns and durable workflows | ORCH | M1, M5, M6 | F1, F4; resume-after-crash test; demo acts 2, 9 |
-| Context engineering (write, select, compress, isolate) | CTX | M2 | context:assemble contract (6.1); budget tests; demo act 3 |
-| Memory (four types, scopes, retention, deletion) | MEM | M3 | Memory write-filter tests; crypto-shred test; demo act 4 |
-| Knowledge and RAG | KNOW | M2 | Retrieval eval (recall at 5); citation check |
-| Model gateway, routing, fallback, budgets | GW | M1, M4 | Provider-failover test; budget-cap test |
-| Tools, MCP, tiers T0–T4 | TOOL | M1, M3 | 14.5.1 policy tests; demo act 5 |
-| Trust: guardrails, policy, identity, kill switch | TRUST, XC-SEC | M3, M7 | Red-team suite; SCN-INJECTION; kill-switch drill; demo acts 6, 12 |
-| Privacy and encryption thread | XC-SEC, MEM, TRUST | M3, M9 | Canary PII test; TLS/mTLS check; key rotation test |
-| Evals and release gate | EVAL | M4, M7 | 14.6 rubrics and cases; eval gate contract; demo act 10 |
-| Observability, FinOps, value | OBS | M4 | Trace completeness check; cost dashboard; demo act 11 |
-| Agent and prompt registries, agent cards | REG, DEV | M5 | Registry API tests; demo act 13 |
-| Developer platform, portal, SDK, templates | DEV | M5, M8 | 10.2.1 portal pages; define-to-run flow F7; demo act 13 |
-| Infrastructure, operator, GitOps | INFRA | M9 | Reconciler tests; kind cluster deploy |
-| Operating model, review board, recertification | OPS | M10 | Governance workflow tests; agent card fields required |
-| Multi-tenancy and residency | XC-TEN | M3 | SCN-ORG-B isolation and residency tests |
-| Industry packs and platform-as-a-service | PACK | M6, M10 | Merchant pack install; insurance stub install |
-| Sample agents (five) | Section 15 | M2, M5, M6 | YAML definitions; per-agent golden cases |
-| Bakery trace and end-to-end demo | Sections 12, 18 | M10 | 14-act demo script runs green |
+| Channels, widget, Slack, email, voice | CHAN | M1, M2, M5, M7, M9, M10 | Demo acts 4, 5, 7; channel contract tests |
+| Orchestration patterns and durable workflows | ORCH | M1, M2, M4, M7, M9 | F1, F3; resume-after-crash test; demo acts 5, 7, 9 |
+| Context engineering (write, select, compress, isolate) | CTX | M1, M2, M9 | context:assemble contract (6.1); budget tests; demo act 5 |
+| Memory (four types, scopes, retention, deletion) | MEM | M2, M3, M5, M6, M8, M9 | Memory write-filter tests; crypto-shred test; demo act 5 |
+| Knowledge and RAG | KNOW | M2, M3, M4, M9 | Retrieval eval (recall at 5); citation check |
+| Model gateway, routing, fallback, budgets | GW | M1, M2, M4, M5, M8, M9 | Provider-failover test; budget-cap test |
+| Tools, MCP, tiers T0–T4 | TOOL | M1, M2, M3, M4, M6, M7, M9 | 14.5.1 policy tests; demo acts 5, 6 |
+| Trust: guardrails, policy, identity, kill switch | TRUST, XC-SEC | M0, M1, M3, M4, M5, M6, M7, M9 | Red-team suite; SCN-INJECTION; kill-switch drill; demo acts 6, 8, 11 |
+| Privacy and encryption thread | XC-SEC, MEM, TRUST | M3, M8, M9 | Canary PII test; TLS/mTLS check; key rotation test |
+| Evals and release gate | EVAL | M1, M4, M5 | 14.6 rubrics and cases; eval gate contract; demo act 10 |
+| Observability, FinOps, value | OBS | M1, M5, M9 | Trace completeness check; cost dashboard; demo act 11 |
+| Agent and prompt registries, agent cards | REG, DEV | M1, M3, M5, M6, M7, M9, M10 | Registry API tests; demo acts 1, 3 |
+| Developer platform, portal, SDK, templates | DEV | M6, M7, M9, M10 | 10.2.1 portal pages; define-to-run flow F5; demo acts 1, 2, 3 |
+| Infrastructure, operator, GitOps | INFRA | M0, M1, M7, M9 | Reconciler tests; kind cluster deploy |
+| Operating model, review board, recertification | OPS | M1, M5, M6, M10 | Governance workflow tests; agent card fields required |
+| Multi-tenancy and residency | XC-TEN | M0, M2, M8 | SCN-ORG-B isolation and residency tests |
+| Industry packs and platform-as-a-service | PACK | M8, M10 | Merchant pack install; insurance stub install |
+| Sample agents (five) | Section 15 | M1, M2, M3, M4, M5, M7 | YAML definitions; per-agent golden cases |
+| Bakery trace and end-to-end demo | Sections 12, 18 | M1, M10 | 14-act demo script runs green |
 
 Deliberate deferrals: voice (P2, M10), browser agents (P2), edge inference (P2), real payment rails (out of scope; mocks only), production cloud deployment (mapped, not built).
 
 ### Per-requirement traceability (generated)
 
-Claude Code keeps docs/traceability.csv with one row per requirement ID: id, priority, milestone, status, implementing modules, test IDs, eval IDs, demo act. Every test carries a requirement marker (for example @req(“TOOL-07”)). A CI check fails when any P0 or P1 requirement has no test, when a test names an unknown ID, or when the counts in this section drift from the requirement tables. The milestone report lists requirements done, in progress, and not started.
+Claude Code keeps docs/traceability.csv with one row per requirement ID: id, priority, milestone, status, implementing modules, test IDs, eval IDs, demo act. Every test carries a requirement marker (for example @req(“TOOL-F07”)). A CI check fails when any P0 or P1 requirement has no test, when a test names an unknown ID, or when the counts in this section drift from the requirement tables. The milestone report lists requirements done, in progress, and not started.
