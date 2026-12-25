@@ -13,6 +13,7 @@ from common.auth import Claims, require_claims, verify
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
+from common.events import Publisher
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
@@ -33,14 +34,15 @@ db: TenantDB
 services: Services
 redis: Redis
 saver: AsyncPostgresSaver
+events: Publisher
 tasks: set[asyncio.Task[None]] = set()
-LEASE_S, MAX_RECOVERIES, HISTORY_MESSAGES = 15, 3, 6
+LEASE_S, MAX_RECOVERIES, HISTORY_MESSAGES = 15, 3, 60
 RECOVER = object()  # start value meaning: continue from the last checkpoint
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global db, services, redis, saver
+    global db, services, redis, saver, events
     db, services = await TenantDB.connect(env("DATABASE_URL")), Services(timeout_s=100)
     redis = Redis.from_url(env("REDIS_URL"), decode_responses=True)
     pool = AsyncConnectionPool(
@@ -57,6 +59,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await pool.open()
     serde = EncryptedSerializer.from_pycryptodome_aes(key=bytes.fromhex(env("CHECKPOINT_KEY")))
     saver = AsyncPostgresSaver(pool, serde=serde)  # type: ignore[arg-type]
+    events = Publisher()
+    await events.start()
     sweeper = asyncio.create_task(sweep())
     yield
     sweeper.cancel()
@@ -64,6 +68,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     for task in list(tasks):
         task.cancel()
     await asyncio.gather(sweeper, *tasks, return_exceptions=True)
+    await events.stop()
     await pool.close()
     await redis.aclose()
     await services.close()
@@ -197,6 +202,16 @@ async def execute(
         ):  # already screened, so streaming cannot leak unscreened text
             await emit("token", {"text": word})
         await emit("done", {"run_id": run["run_id"], "outcome": outcome, "trace_id": envelope.trace_id})
+        event = {
+            "org_id": claims.org_id,
+            "run_id": run["run_id"],
+            "trace_id": envelope.trace_id,
+            "outcome": outcome,
+        }
+        try:
+            await events.publish("interactions.completed", event)
+        except Exception:  # the user has their answer; only learning from this run is lost
+            log.exception("could not publish the end of %s", run["run_id"])
 
     ctx = AgentContext(
         claims=claims,

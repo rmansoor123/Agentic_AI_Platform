@@ -25,7 +25,7 @@ class FakeServices:
 
 def context(services=None):
     envelope = types.SimpleNamespace(
-        org_id="o", subtenant_id="m", trace_id="t", content=types.SimpleNamespace(text="q")
+        org_id="o", subtenant_id="m", trace_id="t", session_id="s", content=types.SimpleNamespace(text="q")
     )
 
     async def emit(*_):

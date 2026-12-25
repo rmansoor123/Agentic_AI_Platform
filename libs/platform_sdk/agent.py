@@ -60,6 +60,7 @@ class AgentContext:
         self._services, self.emit = services, emit
         self._deadline = time.monotonic() + MAX_WALL_S  # waiting for a person does not count
         self._steps = 0
+        self.recalled: list[str] = []  # memory notes given to the latest model call
 
     def enter_step(self) -> None:
         self._steps += 1
@@ -94,6 +95,7 @@ class AgentContext:
                 "subtenant_id": e.subtenant_id,
                 "trace_id": e.trace_id,
                 "run_id": self.run_id,
+                "session_id": e.session_id,
                 "agent_version_id": self.claims.actor,
                 "step": step,
                 "branch": branch,
@@ -103,6 +105,7 @@ class AgentContext:
                 "query": e.content.text,
             },
         )
+        self.recalled = [m["text"] for m in ctx.get("memories", [])]
         body: dict[str, Any] = {
             "messages": ctx["messages"],
             "metadata": self.definition["models"][use] | {"run_id": self.run_id, "trace_id": e.trace_id},

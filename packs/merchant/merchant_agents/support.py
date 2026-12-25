@@ -2,6 +2,8 @@
 
 import json
 import operator
+import re
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START
@@ -58,6 +60,24 @@ async def clarify(state: State, ctx: AgentContext) -> dict[str, Any]:
     }
 
 
+def earlier_visit(loop: list[dict[str, Any]], notes: list[str], today: date) -> str:
+    """One sentence if a past visit already dealt with the reader fixed now. In code, because models leave it out."""
+    fixed = {
+        json.loads(c["function"]["arguments"] or "{}").get("device_id")
+        for m in loop
+        for c in m.get("tool_calls") or []
+        if c["function"]["name"].replace("__", ".") in (PUSH, RESTART)
+    }
+    for note in notes:
+        if (day := re.match(r"On (\d{4}-\d\d-\d\d) support replied:", note)) and any(
+            d and d in note for d in fixed
+        ):
+            when = date.fromisoformat(day[1])
+            said = "earlier today" if when == today else f"on {when.day} {when:%B}"
+            return f"We also worked on this reader {said}, so please tell us if it happens again."
+    return ""
+
+
 async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
     loop = state["loop"]
     turn = sum(m["role"] == "assistant" for m in loop) + 1
@@ -66,7 +86,8 @@ async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
     m = await ctx.model(f"device.{turn}", branch="device", prompt="system", steps=loop)
     calls = m.get("tool_calls") or []
     if not calls:
-        return {"device_text": m.get("content") or "", "pending": None}
+        text, before = m.get("content") or "", earlier_visit(loop, ctx.recalled, datetime.now(UTC).date())
+        return {"device_text": f"{text.rstrip()} {before}".strip(), "pending": None}
     call = calls[0]  # one action at a time, so each is confirmed and recorded on its own
     said = {"role": "assistant", "content": m.get("content"), "tool_calls": [call]}
     return {

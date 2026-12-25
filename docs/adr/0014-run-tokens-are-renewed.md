@@ -9,6 +9,6 @@ Storing tokens would leave usable credentials in the database.
 
 ## Decision
 
-identity-service issues a fresh delegated token for a run ID, to a caller holding `SERVICE_KEY`. It works only while the
-run is unfinished, always for the run's own user, merchant and agent version, and with the user's roles as they are now,
+identity-service issues a fresh delegated token for a run ID, to a caller holding `SERVICE_KEY`. It works while the run
+is unfinished, or for a day after it for memory-service to learn from it; always for the run's own user, merchant and agent version, and with the user's roles as they are now,
 so someone who has lost access is not acted for. M3 replaces the shared key with a credential per service (TRUST-F01).

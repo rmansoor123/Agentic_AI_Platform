@@ -138,7 +138,7 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=2)"]
       interval: 5s
-      start_period: 40s
+      start_period: 90s   # slow to import when the machine is busy
       retries: 12
   model-gateway:
     <<: *service
@@ -166,6 +166,9 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
       REGISTRY_URL: http://registry-service:8000
+      MODEL_URL: http://model-gateway:8000
+      MEMORY_URL: http://memory-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
     ports: ["127.0.0.1:${PORT_CONTEXT:-18008}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -184,6 +187,7 @@ services:
       CONTEXT_URL: http://context-service:8000
       MODEL_URL: http://model-gateway:8000
       MCP_GATEWAY_URL: http://mcp-gateway:8000/mcp
+      KAFKA_BROKERS: redpanda:9092
       AGENT_PACKAGES: merchant_agents
       CHECKPOINT_KEY: ${CHECKPOINT_KEY:?run make env}
       SERVICE_KEY: ${SERVICE_KEY}
@@ -191,6 +195,7 @@ services:
     ports: ["127.0.0.1:${PORT_RUNTIME:-18009}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
     healthcheck: *health
   channel-gateway:
     <<: *service
@@ -291,6 +296,31 @@ services:
     ports: ["127.0.0.1:${PORT_EVAL:-18010}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+    healthcheck: *health
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.1
+    networks: [default, tools]
+    restart: unless-stopped
+    mem_limit: 1g
+    command: [redpanda, start, --mode=dev-container, --smp=1, --memory=512M, "--kafka-addr=0.0.0.0:9092", "--advertise-kafka-addr=redpanda:9092"]
+    volumes: ["redpandadata:/var/lib/redpanda/data"]
+    healthcheck: {test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"], interval: 3s, retries: 30}
+  memory-service:
+    <<: *service
+    command: ["uvicorn", "memory_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      SERVICE_KEY: ${SERVICE_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      KAFKA_BROKERS: redpanda:9092
+      IDENTITY_URL: http://identity-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      MODEL_URL: http://model-gateway:8000
+    ports: ["127.0.0.1:${PORT_MEMORY:-18012}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
     healthcheck: *health
   knowledge-service:
     <<: *service
@@ -395,3 +425,4 @@ volumes:
   miniodata:
   pgdata:
   redisdata:
+  redpandadata:

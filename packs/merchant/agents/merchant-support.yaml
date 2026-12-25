@@ -22,12 +22,16 @@ pattern:
       deposit: {type: workflow, steps: [check_status, policy_gate, create_case, explain, await_resolution]}
     merge: {model: mid}
 instructions:
-  prompts: {router: support-router@3, system: support-device@15, deposit_explainer: support-deposit@14.1}
+  prompts: {router: support-router@3, system: support-device@16, deposit_explainer: support-deposit@14.1}
   tone: brief, friendly, plain language
 context:
   budget_tokens: 8000
   sections: {instructions: 2000, knowledge: 2500, memory: 1000, history: 1500, tool_results: 1000}
   isolation: {device: [no_deposit_data, no_risk_data], deposit: [no_device_data]}
+  glossary: true
+  sources:
+    device: {memories: 4}
+    deposit: {memories: 3, knowledge: {collections: [help-center], top_k: 2}}
   compression: {history_summary_after_turns: 10}
 knowledge:
   collections: [help-center, support-runbooks, merchant-docs]

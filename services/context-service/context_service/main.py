@@ -10,13 +10,15 @@ from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
+from common.pack import vocabulary
 from common.service import create_app
 from common.tenancy import TenantDB, UniqueViolation
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from telemetry.setup import span
 
-from context_service.assemble import assemble, tokens
+from context_service.assemble import OverBudget, assemble, tokens
+from context_service.recall import candidates, compress, isolate, live_topics, terms
 
 db: TenantDB
 services: Services
@@ -51,6 +53,7 @@ class AssembleRequest(BaseModel):
     trace_id: str
     agent_version_id: str
     run_id: str
+    session_id: str | None = None
     step: str
     branch: str
     prompt: str  # key under instructions.prompts in the definition
@@ -91,22 +94,42 @@ async def assemble_context(
         for g in version["grants"]
         if g["name"] in allowed
     ]
+    recipe = definition["context"]
+    token = authorization.split(" ", 1)[1]
+    forbidden = vocabulary().forbidden(recipe.get("isolation", {}).get(body.branch, []))
+    steps, results = body.state.messages, body.state.tool_results
     with span("assemble_context", body.step):
-        messages, sections = assemble(
-            prompt=template,
-            prompt_ref=ref,
-            tools=tools,
-            profile={"roles": claims.roles},
-            history=body.history,
-            steps=body.state.messages,
-            results=body.state.tool_results,
-            query=body.query,
+        memories, knowledge, dropped = await candidates(
+            services, token, body.query, body.session_id, recipe.get("sources", {}).get(body.branch, {}),
+            forbidden, live_topics(steps, results),
+        )  # fmt: skip
+        hints = definition["models"]["router"] | {"run_id": body.run_id, "trace_id": body.trace_id}
+        after = recipe.get("compression", {}).get("history_summary_after_turns", 10)
+        summary, history = await compress(
+            db, services, token, claims.org_id, body.session_id, body.history, after, hints
         )
-        total = tokens(messages) + tokens(tools)
-        if total > definition["context"]["budget_tokens"]:
+        try:
+            messages, sections, trimmed = assemble(
+                prompt=template,
+                prompt_ref=ref,
+                tools=sorted(tools, key=lambda t: t["name"]),
+                profile={"roles": claims.roles},
+                history=isolate(history, forbidden),
+                steps=steps,
+                results=results,
+                query=body.query,
+                summary=vocabulary().without(summary, forbidden),
+                memories=memories,
+                knowledge=knowledge,
+                glossary=terms(body.query) if recipe.get("glossary") else None,
+                budgets=recipe.get("sections"),
+                total=recipe["budget_tokens"],
+            )
+        except OverBudget as exc:
             raise PlatformError(
-                "INVALID_REQUEST", "context is over the agent's token budget"
-            )  # trimming: CTX-F03, M2
+                "INVALID_REQUEST", f"context is over the agent's token budget ({exc})"
+            ) from exc
+        total = tokens(messages) + tokens(tools)
         snapshot = new_id("snp")
         async with db.tx(claims.org_id) as conn:
             await conn.execute(
@@ -124,10 +147,11 @@ async def assemble_context(
             )
     return {
         "messages": messages,
-        "tools": tools,
+        "tools": sorted(tools, key=lambda t: t["name"]),
         "sections": sections,
         "total_tokens": total,
-        "excluded": [],
+        "excluded": dropped + trimmed,
+        "memories": [{"memory_id": m["id"], "text": m["text"]} for m in memories],
         "snapshot_id": snapshot,
     }
 

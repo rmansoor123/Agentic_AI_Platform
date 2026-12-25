@@ -1,0 +1,7 @@
+deposit: Money from card sales, sent to the merchant's bank account.
+batch: One day's card sales, closed together and paid out as one deposit.
+funding time: The time between closing a batch and the bank receiving the deposit.
+firmware: The reader's built-in software. It is current when it equals the latest version.
+bluetooth drop: A lost connection between reader and register. More than two a day means unstable.
+reserve: Funds held back to cover possible refunds and disputes.
+chargeback: A card payment the customer's bank reverses after a dispute.

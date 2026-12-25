@@ -140,7 +140,7 @@ async def record_cost(
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
             "INSERT INTO cost_records (org_id, record_id, agent_id, version_id, team, run_id, trace_id, model,"
-            " tokens_in, tokens_out, cost_usd, latency_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+            " tokens_in, tokens_out, cost_usd, latency_ms, cached_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
             claims.org_id,
             new_id("call"),
             agent_id,
@@ -153,6 +153,7 @@ async def record_cost(
             usage.get("completion_tokens", 0),
             cost,
             int((time.monotonic() - started) * 1000),
+            (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
         )
 
 
@@ -316,5 +317,19 @@ async def catalog(claims: Annotated[Claims, Depends(require_claims)]) -> list[di
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
             "SELECT model_id, provider, tier, capabilities, residency, allowed_uses, status FROM model_catalog ORDER BY tier, priority"
+        )
+    return [dict(r) for r in rows]
+
+
+@app.get("/v1/cache-stats")
+async def cache_stats(claims: Annotated[Claims, Depends(require_claims)]) -> list[dict[str, Any]]:
+    """Share of prompt tokens the provider served from its prefix cache, by model (CTX-F08)."""
+    if "platform_admin" not in claims.roles:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT model, sum(tokens_in) AS tokens_in, sum(cached_tokens) AS cached_tokens,"
+            " round(sum(cached_tokens)::numeric / greatest(sum(tokens_in), 1), 3)::float AS hit_rate"
+            " FROM cost_records GROUP BY model ORDER BY model"
         )
     return [dict(r) for r in rows]

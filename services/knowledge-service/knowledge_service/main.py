@@ -291,3 +291,13 @@ async def search(body: Search, claims: Caller, authorization: Auth) -> dict[str,
             for r in rows[: body.top_k]
         ]
     }
+
+
+class Rerank(BaseModel):
+    query: str = Field(min_length=1, max_length=4000)
+    texts: list[str] = Field(max_length=50)
+
+
+@app.post("/v1/rerank")
+async def rerank(body: Rerank, _: Caller) -> dict[str, list[float]]:
+    return {"scores": await asyncio.to_thread(reranker.scores, body.query, body.texts) if body.texts else []}

@@ -62,3 +62,19 @@ async def test_current_firmware_is_never_pushed_again():
     pending = {"id": "c1", "name": PUSH, "arguments": '{"device_id": "dev_a"}', "turn": 2}
     out = await device_act({"loop": [seen], "pending": pending}, None)  # None: no tool may be reached
     assert "not_needed" in out["loop"][-1]["content"]
+
+
+def test_earlier_visit_is_mentioned_only_for_the_same_reader():
+    from datetime import date
+
+    from merchant_agents.support import earlier_visit
+
+    call = {
+        "function": {"name": "merchant-devices__push_firmware_update", "arguments": '{"device_id": "dev_a"}'}
+    }
+    loop, today = [{"role": "assistant", "tool_calls": [call]}], date(2026, 12, 25)
+    note = "On 2026-12-01 support replied: I updated the reader dev_a."
+    assert "on 1 December" in earlier_visit(loop, [note], today)
+    assert (
+        earlier_visit(loop, [note.replace("dev_a", "dev_b")], today) == "" == earlier_visit([], [note], today)
+    )

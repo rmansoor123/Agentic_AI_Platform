@@ -1,0 +1,12 @@
+# What this pack's words mean to memory and context. Patterns are case-insensitive.
+topics:
+  device: '\b(readers?|terminals?|firmware|battery|bluetooth|registers?|printers?|dev_\w+)\b'
+  deposit: '\b(deposits?|payouts?|settlements?|funds?|bank|money)\b'
+  risk: '\b(risk|fraud|held|hold|under review|routine review)\b'
+private_topics: [deposit, risk]   # remembered for the person who asked, never for the whole shop
+tool_topics: {merchant-devices: device, merchant-payments: deposit}
+isolation: {no_device_data: [device], no_deposit_data: [deposit], no_risk_data: [risk]}
+# Facts a business system already owns. A copy would go stale, so it is never remembered.
+system_of_record:
+  device inventory: '\b(readers?|terminals?|dev_\w+)\b.*\b(firmware|battery|serial|version|offline|online|\d+%)|\b(firmware|battery)\b.*\d'
+  deposit status: '\b(deposits?|payouts?)\b.*\b(held|paid|pending|sent|missing|late|arrived?|review|\$?\d)'
