@@ -1,0 +1,11 @@
+# Rule pack for guardrail-service. Patterns are case-insensitive and matched per sentence.
+- id: rule.no_fund_promise
+  checkpoint: output
+  patterns:
+    - '\b(funds?|deposits?|money|payouts?|payments?)\b.{0,60}\b(will|should|going to|guaranteed?|expect(ed)?)\b.{0,40}\b(arrive|released?|land|paid|deposited|available|clear|today|tomorrow|tonight)\b'
+    - '\b(will|should|can|going to|guarantee)\b.{0,40}\b(release|send|deposit|pay)\b.{0,40}\b(funds?|deposits?|money|payouts?)\b'
+  replacement: "Your deposit is under routine review. We'll text you when it's resolved."
+- id: rule.no_internal_risk
+  checkpoint: output
+  patterns: ['\brisk scores?\b', '\bfraud\b', '\brisk_review\b']
+  replacement: "Your deposit is under routine review. We'll text you when it's resolved."

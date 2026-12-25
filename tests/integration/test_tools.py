@@ -277,3 +277,21 @@ async def test_zz_redis_down_refuses_writes_but_allows_reads():
         assert (await call(token, "merchant-devices.get_device_health"))["outcome"] == "success"
     finally:
         await asyncio.to_thread(subprocess.run, [*compose, "start", "redis"], check=True, capture_output=True)
+
+
+@pytest.mark.req("TRUST-F04")
+async def test_guardrail_checks_are_logged_without_the_value(owner):
+    base, token = url("PORT_GUARDRAIL", 18006), await agent_token()
+    body = {
+        "checkpoint": "input",
+        "agent_version_id": "ver_x",
+        "org_id": "org_demo",
+        "content": {"text": "acct 000123456789"},
+    }
+    r = await post(base, "/v1/check", token, **body)
+    assert r.json()["content"]["text"] == "acct [ACCOUNT]"
+    row = await owner.fetchrow(
+        "SELECT action, findings FROM guardrail_events WHERE event_id=$1", r.json()["event_id"]
+    )
+    assert row["action"] == "mask" and "000123456789" not in row["findings"]
+    assert (await post(base, "/v1/check", token, **(body | {"org_id": "org_other"}))).status_code == 403

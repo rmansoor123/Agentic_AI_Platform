@@ -23,13 +23,18 @@ dependencies = [
   "jsonschema>=4.26.0",
   "pyyaml>=6.0.5",
   "httpx2>=2.18.2",
+  "presidio-analyzer>=2.2.366",
+  "en-core-web-sm",
 ]
 [dependency-groups]
 dev = ["asyncpg-stubs", "mypy>=1.13", "pip-audit", "pre-commit", "pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "ruff>=0.8"]
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 [tool.pytest.ini_options]
-pythonpath = ["libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "packs/merchant"]
+pythonpath = ["libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "services/guardrail-service", "packs/merchant"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -44,7 +49,7 @@ ignore = ["E501"]  # ruff format owns layout; long SQL strings stay on one line
 "tests/**" = ["S"]
 "scripts/**" = ["S", "ASYNC"]
 [tool.mypy]
-mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:packs/merchant"
+mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:packs/merchant"
 explicit_package_bases = true
 strict = true
 [[tool.mypy.overrides]]

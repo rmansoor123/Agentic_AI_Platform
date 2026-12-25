@@ -33,8 +33,14 @@ Tested through the real gateway, OPA, Redis, Postgres and MCP servers (`make int
 | TRUST-F11 (confirm) | Answers are bound to one action; agents and other users cannot give them |
 | REG-F01, OPS-F02, INFRA-F02 | Registry with mandatory owner and cost center; seed can be repeated |
 
+### Guardrails: done, 2026-12-25
+
+TRUST-F04 (input and output checkpoints): card, bank and SSN values are masked, and promises about funds
+or internal risk reasons are rewritten. The rules live in the merchant pack. Nothing calls the service until
+agent-runtime and model-gateway exist.
+
 ### Remaining
-- model-gateway (GW-F01-F03, F08, F09), input/output guardrails (TRUST-F04), context-service (CTX-F01, F02, F09, F10)
+- model-gateway (GW-F01-F03, F08, F09), context-service (CTX-F01, F02, F09, F10)
 - agent-runtime and the bakery agent (ORCH-F01, F05, F07, F08, F12)
 - channel-gateway, web chat and simulated device (CHAN-F01-F03, F09)
 - Langfuse tracing (OBS-F01-F03), 20-case eval harness (EVAL-F01)

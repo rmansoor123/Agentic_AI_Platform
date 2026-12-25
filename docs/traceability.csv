@@ -81,7 +81,7 @@ TOOL-N01,P1,M9,not-started,
 TRUST-F01,P0,M3,not-started,
 TRUST-F02,P0,M3,not-started,
 TRUST-F03,P0,M3,not-started,
-TRUST-F04,P0,"M1 (input/output), M3 (all)",not-started,
+TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers
 TRUST-F05,P0,M3,not-started,
 TRUST-F06,P0,M3,not-started,
 TRUST-F07,P0,M3,not-started,

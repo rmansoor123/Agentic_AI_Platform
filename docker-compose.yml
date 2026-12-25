@@ -108,6 +108,18 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  guardrail-service:
+    <<: *service
+    mem_limit: 512m   # loads a small language model
+    command: ["uvicorn", "guardrail_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+    ports: ["127.0.0.1:${PORT_GUARDRAIL:-18006}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
   mcp-gateway:
     <<: *service
     command: ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
