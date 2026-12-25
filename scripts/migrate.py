@@ -14,12 +14,13 @@ async def main() -> None:
     await conn.execute("CREATE SCHEMA IF NOT EXISTS ops")
     await conn.execute("CREATE TABLE IF NOT EXISTS ops.migrations (name text PRIMARY KEY)")
     done = {r["name"] for r in await conn.fetch("SELECT name FROM ops.migrations")}
-    for path in sorted(Path("migrations").glob("*.sql")):
-        if path.name not in done:
+    files = sorted(Path("migrations").glob("*.sql")) + sorted(Path("packs").glob("*/migrations/*.sql"))
+    for path in files:
+        if str(path) not in done:
             async with conn.transaction():
                 await conn.execute(path.read_text())
-                await conn.execute("INSERT INTO ops.migrations VALUES ($1)", path.name)
-            print("applied", path.name)
+                await conn.execute("INSERT INTO ops.migrations VALUES ($1)", str(path))
+            print("applied", str(path))
     await conn.close()
 
 

@@ -1,0 +1,96 @@
+"""Load SCN-BAKERY. Safe to repeat: it restores the scenario's records and re-registers the pack."""
+
+import asyncio
+import os
+from datetime import date, timedelta
+from pathlib import Path
+
+import asyncpg
+import httpx
+import yaml
+
+ORG, MER = "org_demo", "mer_maria_bakery"
+USERS = [
+    ("usr_admin", ["platform_admin"], []),
+    ("usr_maria", ["merchant_owner"], [MER]),
+    ("usr_leo", ["merchant_staff"], [MER]),
+]
+DEVICES = [
+    ("dev_flex_1", "loc_main", "4.3", 0, 95),
+    ("dev_flex_2", "loc_main", "4.1", 14, 82),
+    ("dev_mini_1", "loc_east", "4.3", 1, 77),
+]
+
+
+async def records() -> None:
+    c = await asyncpg.connect(os.environ["OWNER_DATABASE_URL"])
+    async with c.transaction():
+        await c.execute(
+            "INSERT INTO organizations (org_id,name,region) VALUES ($1,'Demo Org','US') ON CONFLICT DO NOTHING",
+            ORG,
+        )
+        await c.execute(
+            "INSERT INTO subtenants (org_id,subtenant_id,type,external_ref,region) VALUES ($1,$2,'merchant','Maria''s Bakery','US') ON CONFLICT DO NOTHING",
+            ORG,
+            MER,
+        )
+        for uid, roles, subs in USERS:
+            await c.execute(
+                "INSERT INTO users (org_id,user_id,email,roles,subtenant_ids) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (org_id,user_id) DO UPDATE SET roles=$4, subtenant_ids=$5",
+                ORG,
+                uid,
+                f"{uid}@demo.example",
+                roles,
+                subs,
+            )
+        for row in DEVICES:
+            await c.execute(
+                "INSERT INTO mock_devices (org_id,subtenant_id,device_id,location,firmware,bluetooth_drops_today,battery_pct) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id,device_id) DO UPDATE SET firmware=$5, bluetooth_drops_today=$6, battery_pct=$7, update_fails=false",
+                ORG,
+                MER,
+                *row,
+            )
+        await c.execute(
+            "INSERT INTO mock_deposits (org_id,subtenant_id,business_date,amount_usd,status,hold_reason,internal_risk_score) VALUES ($1,$2,$3,1840.55,'HELD','RISK_REVIEW',0.71) ON CONFLICT (org_id,subtenant_id,business_date) DO UPDATE SET status='HELD'",
+            ORG,
+            MER,
+            date.today() - timedelta(days=1),
+        )
+    await c.close()
+
+
+async def pack() -> None:
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.post(
+            os.environ["IDENTITY_URL"] + "/v1/dev/token", json={"org_id": ORG, "user_id": "usr_admin"}
+        )
+        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
+        registry = os.environ["REGISTRY_URL"]
+        for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
+            props = tool.pop("properties")
+            tool |= {
+                "server_url": f"http://{tool['name'].split('.')[0]}:8000/mcp",
+                "owner_team": "merchant-platform",
+                "cost_center": "MP-10",
+                "input_schema": {
+                    "type": "object",
+                    "properties": props,
+                    "required": list(props),
+                    "additionalProperties": False,
+                },
+            }
+            (await c.put(registry + "/v1/tools", json=tool)).raise_for_status()
+        for path in Path("packs/merchant/agents").glob("*.yaml"):
+            r = await c.post(
+                registry + "/v1/agents/versions",
+                json={"semver": "0.1.0", "definition": yaml.safe_load(path.read_text())},
+            )
+            print(path.stem, r.raise_for_status().json())
+
+
+async def main() -> None:
+    await records()
+    await pack()
+
+
+asyncio.run(main())

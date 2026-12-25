@@ -5,4 +5,5 @@
 !services
 !migrations
 !scripts
+!packs
 **/__pycache__

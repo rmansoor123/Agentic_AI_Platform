@@ -1,0 +1,7 @@
+# output_fields is an allow-list: anything else a server returns is dropped by mcp-gateway.
+- {name: merchant-devices.get_device_health, risk_tier: T0, description: Health of every device this merchant owns, properties: {}, output_fields: [devices]}
+- {name: merchant-devices.restart_device, risk_tier: T2, description: Restart a card reader, properties: {device_id: {type: string, pattern: "^dev_[a-z0-9_]+$"}}, output_fields: [device_id, status]}
+- {name: merchant-devices.push_firmware_update, risk_tier: T3, description: Install the latest firmware on a card reader, properties: {device_id: {type: string, pattern: "^dev_[a-z0-9_]+$"}}, output_fields: [device_id, status, firmware]}
+- {name: merchant-payments.get_deposit_status, risk_tier: T1, description: Status of the most recent deposit, properties: {}, output_fields: [business_date, amount_usd, status, hold_reason]}
+- {name: merchant-cases.create_support_case, risk_tier: T2, description: Open a support case, properties: {summary: {type: string, minLength: 5, maxLength: 2000}}, output_fields: [case_id, kind, status, expected_response]}
+- {name: merchant-cases.create_risk_case, risk_tier: T2, description: Open a case for the risk team, properties: {summary: {type: string, minLength: 5, maxLength: 2000}}, output_fields: [case_id, kind, status, expected_response]}

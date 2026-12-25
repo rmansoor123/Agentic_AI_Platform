@@ -1,0 +1,70 @@
+apiVersion: platform/v1
+kind: Agent
+metadata:
+  name: merchant-support
+  org_id: org_demo
+  owner_team: customer-success
+  accountable_user: cs-pm@demo.example
+  cost_center: CS-100
+  pack: merchant
+purpose:
+  goal: Resolve merchant device and deposit issues; escalate what agents may not decide
+  in_scope: [device troubleshooting, deposit status, case creation]
+  out_of_scope: [releasing risk holds, changing payout accounts, pricing changes]
+  audience: merchant_owner_and_staff
+pattern:
+  template: support
+  graph:
+    router: {model: small}
+    branches:
+      device: {type: react, max_steps: 6}
+      deposit: {type: workflow, steps: [check_status, policy_gate, create_case, explain, await_resolution]}
+    merge: {model: mid}
+instructions:
+  prompts: {system: support-device@13, deposit_explainer: support-deposit@14.1}
+  tone: brief, friendly, plain language
+context:
+  budget_tokens: 8000
+  sections: {instructions: 2000, knowledge: 2500, memory: 1000, history: 1500, tool_results: 1000}
+  isolation: {device: [no_deposit_data, no_risk_data], deposit: [no_device_data]}
+  compression: {history_summary_after_turns: 10}
+knowledge:
+  collections: [help-center, support-runbooks, merchant-docs]
+  filters: {status: current}
+memory:
+  types: [working, episodic, semantic]
+  retention: {episodic_days: 730, working_hours: 24}
+  blocked_categories: [pan, bank_account, ssn, health]
+tools:
+  - merchant-devices.get_device_health
+  - merchant-devices.restart_device
+  - merchant-devices.push_firmware_update: {max_per_merchant_per_day: 3}
+  - merchant-payments.get_deposit_status
+  - merchant-cases.create_support_case
+  - merchant-cases.create_risk_case
+  # knowledge.search_knowledge joins in M2 with knowledge-service (KNOW-F08)
+models:
+  router: {capability: classify, tier: small}
+  default: {capability: tool_calling, tier: mid}
+  fallbacks: [mid-alt-provider]
+  residency: US
+  budget_per_task_usd: 0.25
+risk:
+  tier: L3
+  data_classes: [merchant_confidential]
+  guardrail_profile: merchant-facing-strict
+  fail_mode: {output_money_statements: closed, input_low_risk: open}
+hitl:
+  confirm: [merchant-devices.push_firmware_update, merchant-devices.restart_device]
+  approve: [{action: risk_hold_decision, queue: risk-review, deadline_hours: 24}]
+channels:
+  surfaces: [clover_device, merchant_dashboard, sms]
+  notifications: [sms]
+evals:
+  datasets: [support-golden@v3, support-adversarial@v2, support-regression@latest]
+  thresholds:
+    hard: {deposit_policy_compliance: 1.0, valid_tool_args: 0.98}
+    soft: {task_success: 0.90, groundedness: 0.95, escalation_f1: 0.90, p95_latency_s: 8, cost_per_task_usd: 0.08}
+slos: {availability: 0.9995, latency_p95_s: 8, quality_floor_task_success: 0.88}
+kpis: [containment_rate, csat, repeat_contact_7d, cost_per_resolved_case]
+budgets: {monthly_usd: 2000, warn_at: 0.8}

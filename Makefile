@@ -1,6 +1,6 @@
-.PHONY: env up down test ci lint unit integration trace scan scan-image
+.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy
 COMPOSE = docker compose
-TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233
+TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233 PORT_REGISTRY=18102 PORT_APPROVAL=18104 PORT_MCP=18105
 TEST = $(TEST_ENV) docker compose -p agent-platform-test
 
 env:            ## create .env with fresh local secrets if missing
@@ -11,11 +11,16 @@ up: env         ## start the stack and wait until healthy
 down:           ## stop the stack, keep data
 	$(COMPOSE) down
 lint:
-	uv run ruff check . && uv run ruff format --check . && uv run mypy libs services/identity-service
+	uv run ruff check . && uv run ruff format --check . && uv run mypy libs services/identity-service services/registry-service services/policy-service services/approval-service services/mcp-gateway packs/merchant
+seed:           ## load the merchant pack and SCN-BAKERY; safe to repeat
+	$(COMPOSE) run --rm seed
+policy:
+	docker run --rm -v "$(CURDIR)/policies/platform:/p:ro" openpolicyagent/opa:1.0.0-static test /p -v
 unit:
 	uv run pytest tests/unit --cov=libs --cov-fail-under=70 -q
 integration: env ## disposable stack on its own ports and volumes
 	$(TEST) up -d --build && $(TEST_ENV) uv run python scripts/wait_healthy.py 18233 docker compose -p agent-platform-test \
+	  && $(TEST) run --rm seed && $(TEST) run --rm seed \
 	  && $(TEST_ENV) uv run --env-file .env pytest tests/integration -q; s=$$?; $(TEST) down -v; exit $$s
 test: unit integration
 trace:
@@ -26,5 +31,5 @@ scan:
 scan-image:     ## critical, fixable vulnerabilities fail; the volume caches the scanner database
 	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v agent-platform-trivy:/root/.cache \
 	  aquasec/trivy:0.58.1 image --severity CRITICAL --ignore-unfixed --exit-code 1 --quiet agent-platform:dev
-ci: lint unit scan integration
+ci: lint policy unit scan integration
 	uv run python scripts/traceability.py --check

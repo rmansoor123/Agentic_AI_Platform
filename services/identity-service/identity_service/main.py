@@ -58,3 +58,27 @@ async def dev_token(body: DevTokenRequest) -> TokenResponse:
 @app.get("/v1/me")
 async def me(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
     return claims
+
+
+class ExchangeRequest(BaseModel):
+    agent_version_id: str
+
+
+@app.post("/v1/token:exchange")
+async def exchange(
+    body: ExchangeRequest, claims: Annotated[Claims, Depends(require_claims)]
+) -> TokenResponse:
+    """Trade a user token for one that names the agent acting for that user, same tenant and subtenant.
+
+    M3 adds the agent's own credential to this exchange (TRUST-F01, TOOL-F03).
+    """
+    if claims.actor:
+        raise PlatformError("FORBIDDEN", "a delegated token cannot be exchanged again")
+    async with db.tx(claims.org_id) as conn:
+        known = await conn.fetchval(
+            "SELECT 1 FROM agent_versions WHERE version_id = $1 AND status = 'active'", body.agent_version_id
+        )
+    if not known:
+        raise PlatformError("FORBIDDEN", "unregistered agent version")
+    delegated = claims.model_copy(update={"actor": body.agent_version_id})
+    return TokenResponse(access_token=sign(delegated, env("JWT_PRIVATE_KEY")))

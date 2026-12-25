@@ -72,7 +72,7 @@ async def test_data_layer_rejects_missing_org():
 
 @pytest.mark.req("XC-TEN-01")
 def test_every_table_has_org_id_and_rls():
-    sql = "\n".join(p.read_text() for p in Path("migrations").glob("*.sql"))
+    sql = "\n".join(p.read_text() for p in Path().glob("**/migrations/*.sql") if ".venv" not in p.parts)
     tables = re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", sql, re.S)
     assert tables and len(tables) == sql.count("CREATE TABLE")
     for name, body in tables:
@@ -82,7 +82,7 @@ def test_every_table_has_org_id_and_rls():
 
 @pytest.mark.req("XC-TEN-01")
 def test_services_cannot_bypass_the_data_layer():
-    for path in Path("services").rglob("*.py"):
+    for path in [*Path("services").rglob("*.py"), *Path("packs").rglob("*.py")]:
         assert "asyncpg" not in path.read_text(), f"{path} must use common.tenancy"
 
 

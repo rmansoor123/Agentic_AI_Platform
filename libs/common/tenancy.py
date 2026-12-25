@@ -13,6 +13,7 @@ import asyncpg
 
 from common.errors import PlatformError
 
+ForeignKeyViolation = asyncpg.ForeignKeyViolationError
 _ORG = re.compile(r"^org_[A-Za-z0-9_]+$")
 
 

@@ -3,18 +3,33 @@ name = "agent-platform"
 version = "0.0.1"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "asyncpg>=0.30", "cryptography>=43", "fastapi>=0.115", "httpx>=0.27",
-  "opentelemetry-api>=1.28", "opentelemetry-sdk>=1.28",
+  "asyncpg>=0.30",
+  "cryptography>=43",
+  "fastapi>=0.115",
+  "httpx>=0.27",
+  "opentelemetry-api>=1.28",
+  "opentelemetry-sdk>=1.28",
   "opentelemetry-exporter-otlp-proto-http>=1.28",
-  "opentelemetry-instrumentation-fastapi>=0.49b0", "opentelemetry-instrumentation-httpx>=0.49b0",
-  "pydantic>=2.9", "pyjwt>=2.9", "python-ulid>=3", "redis>=5.2", "uvicorn>=0.32",
+  "opentelemetry-instrumentation-fastapi>=0.49b0",
+  "opentelemetry-instrumentation-httpx>=0.49b0",
+  "pydantic>=2.9",
+  "pyjwt>=2.9",
+  "python-ulid>=3",
+  "redis>=5.2",
+  "uvicorn>=0.32",
+  "mcp>=1.12",
+  "langgraph>=0.6",
+  "langgraph-checkpoint-postgres>=3.3.0",
+  "jsonschema>=4.26.0",
+  "pyyaml>=6.0.5",
+  "httpx2>=2.18.2",
 ]
 [dependency-groups]
 dev = ["asyncpg-stubs", "mypy>=1.13", "pip-audit", "pre-commit", "pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "ruff>=0.8"]
 [tool.uv]
 package = false
 [tool.pytest.ini_options]
-pythonpath = ["libs", "services/identity-service"]
+pythonpath = ["libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "packs/merchant"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -24,10 +39,14 @@ markers = ["req(id): requirement ID from docs/spec.md", "integration: needs the 
 line-length = 110
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["E501"]  # ruff format owns layout; long SQL strings stay on one line
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S"]
 "scripts/**" = ["S", "ASYNC"]
 [tool.mypy]
-mypy_path = "libs:services/identity-service"
+mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:packs/merchant"
 explicit_package_bases = true
 strict = true
+[[tool.mypy.overrides]]
+module = ["jsonschema", "yaml"]
+ignore_missing_imports = true

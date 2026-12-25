@@ -62,16 +62,16 @@ GW-F09,P0,M1,not-started,
 GW-F10,P1,M4,not-started,
 GW-F11,P2,M5,not-started,
 GW-N01,P1,M9,not-started,
-TOOL-F01,P0,M1,not-started,
-TOOL-F02,P0,M1,not-started,
+TOOL-F01,P0,M1,tested,tests/integration/test_tools.py::test_other_services_cannot_reach_mcp_servers_directly
+TOOL-F02,P0,M1,tested,tests/integration/test_tools.py::test_agent_sees_only_granted_tools
 TOOL-F03,P0,M3,not-started,
-TOOL-F04,P0,M1,not-started,
-TOOL-F05,P0,"M1 (minimal), M3 (full)",not-started,
+TOOL-F04,P0,M1,tested,tests/integration/test_tools.py::test_bad_arguments_never_reach_policy_or_the_server
+TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F06,P0,M3,not-started,
-TOOL-F07,P0,M1,not-started,
+TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads
 TOOL-F08,P1,M2,not-started,
 TOOL-F09,P1,M3,not-started,
-TOOL-F10,P0,M1,not-started,
+TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F11,P0,M4,not-started,
 TOOL-F12,P1,M6,not-started,
 TOOL-F13,P1,M6,not-started,
@@ -85,10 +85,10 @@ TRUST-F04,P0,"M1 (input/output), M3 (all)",not-started,
 TRUST-F05,P0,M3,not-started,
 TRUST-F06,P0,M3,not-started,
 TRUST-F07,P0,M3,not-started,
-TRUST-F08,P0,"M1 (tools), M3 (all)",not-started,
+TRUST-F08,P0,"M1 (tools), M3 (all)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded
 TRUST-F09,P1,M3,not-started,
 TRUST-F10,P0,M3,not-started,
-TRUST-F11,P0,"M1 (confirm), M3 (approve)",not-started,
+TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
 TRUST-F12,P1,M7,not-started,
 TRUST-F13,P2,M3,not-started,
 TRUST-F20,P0,M3,not-started,
@@ -127,7 +127,7 @@ OBS-F06,P0,M5,not-started,
 OBS-F07,P0,M5,not-started,
 OBS-F08,P2,M5,not-started,
 OBS-N01,P2,M9,not-started,
-REG-F01,P0,M1,not-started,
+REG-F01,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
 REG-F02,P0,M3,not-started,
 REG-F03,P0,M6,not-started,
 REG-F04,P1,M5,not-started,
@@ -160,7 +160,7 @@ DEV-F11,P0,M6,not-started,
 DEV-F12,P2,M10,not-started,
 DEV-F13,P1,M9,not-started,
 INFRA-F01,P0,M0,tested,tests/integration/test_m0.py::test_stack_is_healthy
-INFRA-F02,P0,M1,not-started,
+INFRA-F02,P0,M1,tested,tests/integration/test_tools.py::test_seed_is_idempotent
 INFRA-F03,P0,M0,tested,tests/unit/test_common.py::test_test_stack_is_separate_and_disposable
 INFRA-F04,P1,M9,not-started,
 INFRA-F05,P2,M9,not-started,
@@ -171,7 +171,7 @@ INFRA-F09,P2,M9,not-started,
 INFRA-F10,P1,M9,not-started,
 INFRA-N01,P1,M0,tested,tests/integration/test_m0.py::test_stack_is_healthy
 OPS-F01,P1,M6,not-started,
-OPS-F02,P0,M1,not-started,
+OPS-F02,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
 OPS-F03,P2,M5,not-started,
 OPS-F04,P1,M5,not-started,
 OPS-F05,P2,M10,not-started,

@@ -17,13 +17,15 @@ while time.time() < deadline:
         c = json.loads(line)
         seen += 1
         name, state, health = c["Service"], c["State"], c["Health"]
-        if name == "migrate":
+        if name in ("migrate", "seed"):
             ok = state == "exited" and c["ExitCode"] == 0
         elif name == "otel-collector":
             try:
                 ok = urllib.request.urlopen(f"http://127.0.0.1:{otel_port}", timeout=2).status == 200
             except OSError:
                 ok = False
+        elif name == "opa":
+            ok = state == "running"  # its real health is part of policy-service's
         else:
             ok = state == "running" and health == "healthy"
         if not ok:
