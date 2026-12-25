@@ -18,6 +18,7 @@ services:
       POSTGRES_DB: platform
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run make env}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?run make env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
@@ -39,6 +40,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     command: ["--config=/etc/otel.yaml"]
+    environment: {LANGFUSE_AUTH: "${LANGFUSE_AUTH:?run make env}"}
     volumes: ["./deploy/otel/collector.yaml:/etc/otel.yaml:ro"]
     # The image has no shell for an in-container check; scripts/wait_healthy.py polls this port.
     ports: ["127.0.0.1:${PORT_OTEL_HEALTH:-18133}:13133"]
@@ -164,6 +166,126 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  agent-runtime:
+    <<: *service
+    command: ["uvicorn", "agent_runtime.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      APPROVAL_URL: http://approval-service:8000
+      CONTEXT_URL: http://context-service:8000
+      MODEL_URL: http://model-gateway:8000
+      MCP_GATEWAY_URL: http://mcp-gateway:8000/mcp
+      AGENT_PACKAGES: merchant_agents
+      CHECKPOINT_KEY: ${CHECKPOINT_KEY:?run make env}
+    ports: ["127.0.0.1:${PORT_RUNTIME:-18009}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
+  channel-gateway:
+    <<: *service
+    command: ["uvicorn", "channel_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      APPROVAL_URL: http://approval-service:8000
+      IDENTITY_URL: http://identity-service:8000
+      RUNTIME_URL: http://agent-runtime:8000
+    ports: ["127.0.0.1:${PORT_CHANNEL:-18000}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.12-alpine
+    restart: unless-stopped
+    mem_limit: 2g
+    environment: {CLICKHOUSE_DB: default, CLICKHOUSE_USER: langfuse, CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?run make env}"}
+    volumes: ["chdata:/var/lib/clickhouse"]
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"], interval: 3s, retries: 30}
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    restart: unless-stopped
+    mem_limit: 512m
+    entrypoint: ["sh", "-c", "mkdir -p /data/langfuse && exec minio server /data"]
+    environment: {MINIO_ROOT_USER: platform, MINIO_ROOT_PASSWORD: "${MINIO_PASSWORD:?run make env}"}
+    volumes: ["miniodata:/data"]
+    healthcheck: {test: ["CMD", "mc", "ready", "local"], interval: 3s, retries: 30}
+  langfuse-web: &langfuse
+    image: langfuse/langfuse:3
+    restart: unless-stopped
+    mem_limit: 2g   # Node takes half as heap by default, and it crashes at 500 MB
+    environment: &langfuse-env
+      NODE_OPTIONS: --max-old-space-size=1400
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?run make env}@postgres:5432/langfuse
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: platform
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      SALT: ${LANGFUSE_SALT:?run make env}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?run make env}
+      NEXTAUTH_SECRET: ${LANGFUSE_SALT}
+      NEXTAUTH_URL: http://localhost:${PORT_LANGFUSE:-18030}
+      TELEMETRY_ENABLED: "false"
+      HOSTNAME: 0.0.0.0
+      LANGFUSE_INIT_ORG_ID: org-demo
+      LANGFUSE_INIT_PROJECT_ID: agent-platform
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_INIT_USER_EMAIL: admin@demo.example
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_UI_PASSWORD}
+    ports: ["127.0.0.1:${PORT_LANGFUSE:-18030}:3000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health || exit 1"]
+      interval: 5s
+      start_period: 60s
+      retries: 20
+  langfuse-worker:
+    <<: *langfuse
+    image: langfuse/langfuse-worker:3
+    ports: []
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/api/health || exit 1"]
+      interval: 5s
+      start_period: 60s
+      retries: 20
+  eval-service:
+    <<: *service
+    command: ["uvicorn", "eval_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    networks: [default, tools]   # tools: only to create eval merchants in the mock API
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      IDENTITY_URL: http://identity-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      CHANNEL_URL: http://channel-gateway:8000
+      RUNTIME_URL: http://agent-runtime:8000
+      FIXTURES_URL: http://mock-domain-apis:8000
+    ports: ["127.0.0.1:${PORT_EVAL:-18010}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
   mcp-gateway:
     <<: *service
     command: ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -184,6 +306,7 @@ services:
     <<: *service
     command: ["uvicorn", "merchant_mock_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      FIXTURES: ${AUTH_DEV_MODE:-false}   # eval merchants, dev only
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
@@ -240,5 +363,7 @@ services:
 networks:
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
 volumes:
+  chdata:
+  miniodata:
   pgdata:
   redisdata:

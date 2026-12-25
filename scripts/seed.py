@@ -45,7 +45,7 @@ async def records() -> None:
             )
         for row in DEVICES:
             await c.execute(
-                "INSERT INTO mock_devices (org_id,subtenant_id,device_id,location,firmware,bluetooth_drops_today,battery_pct) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id,device_id) DO UPDATE SET firmware=$5, bluetooth_drops_today=$6, battery_pct=$7, update_fails=false",
+                "INSERT INTO mock_devices (org_id,subtenant_id,device_id,location,firmware,bluetooth_drops_today,battery_pct) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id,subtenant_id,device_id) DO UPDATE SET firmware=$5, bluetooth_drops_today=$6, battery_pct=$7, update_fails=false",
                 ORG,
                 MER,
                 *row,
@@ -104,9 +104,24 @@ async def pack() -> None:
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.1.0", "definition": yaml.safe_load(path.read_text())},
+                json={"semver": "0.2.0", "definition": yaml.safe_load(path.read_text())},
             )
             print(path.stem, r.raise_for_status().json())
+        # Same agent with one provider throughout, for `make eval` comparisons.
+        base = yaml.safe_load(Path("packs/merchant/agents/merchant-support.yaml").read_text())
+        for suffix, tier in (("ollama", "small"), ("openai", "mid")):
+            models = base["models"] | {
+                "router": {"capability": "classify", "tier": tier},
+                "default": {"capability": "tool_calling", "tier": tier},
+            }
+            variant = base | {
+                "metadata": base["metadata"] | {"name": f"merchant-support-{suffix}"},
+                "models": models,
+            }
+            r = await c.post(
+                registry + "/v1/agents/versions", json={"semver": "0.2.0", "definition": variant}
+            )
+            r.raise_for_status()
 
 
 async def main() -> None:

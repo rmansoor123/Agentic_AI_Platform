@@ -3,10 +3,17 @@ extensions:
 receivers:
   otlp: {protocols: {http: {endpoint: 0.0.0.0:4318}}}
 processors:
-  batch: {}
+  # Second line of defense: services already redact before export (OBS-F02).
+  redaction:
+    allow_all_keys: true
+    blocked_values: ['\b\d{3}-\d{2}-\d{4}\b', '\b\d{9,17}\b', '\b(?:\d{4}[ -]){3}\d{1,4}\b']
+  batch: {timeout: 1s}
 exporters:
-  debug: {verbosity: detailed}   # Langfuse replaces this in M1
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers: {Authorization: "Basic ${env:LANGFUSE_AUTH}"}
+    retry_on_failure: {enabled: true, max_elapsed_time: 300s}
 service:
   extensions: [health_check]
   pipelines:
-    traces: {receivers: [otlp], processors: [batch], exporters: [debug]}
+    traces: {receivers: [otlp], processors: [redaction, batch], exporters: [otlphttp/langfuse]}

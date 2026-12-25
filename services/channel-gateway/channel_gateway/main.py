@@ -1,0 +1,281 @@
+"""Where users reach agents: builds the envelope, screens input, starts runs, streams answers."""
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+
+from common.auth import Claims, require_claims
+from common.clients import Services
+from common.config import env
+from common.errors import PlatformError
+from common.ids import new_id
+from common.service import create_app
+from common.tenancy import TenantDB
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from redis.asyncio import Redis
+from schemas.envelope import Envelope
+from telemetry.setup import request_trace, span
+
+db: TenantDB
+services: Services
+redis: Redis
+CAPABILITIES = {
+    "clover_device": {"cards": True, "confirmations": True, "voice": False, "markdown": False},
+    "web_chat": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
+}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    global db, services, redis
+    db, services = await TenantDB.connect(env("DATABASE_URL")), Services(timeout_s=20)
+    redis = Redis.from_url(env("REDIS_URL"), decode_responses=True, socket_timeout=30)
+    yield
+    await redis.aclose()
+    await services.close()
+    await db.close()
+
+
+async def ready() -> None:
+    await db.ping()
+    await redis.ping()
+
+
+app = create_app("channel-gateway", ready=ready, lifespan=lifespan)
+
+
+def user(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
+    if claims.actor:
+        raise PlatformError("FORBIDDEN", "channels are for people, not agents")
+    return claims
+
+
+User = Annotated[Claims, Depends(user)]
+Auth = Annotated[str, Header()]
+
+
+class SignIn(BaseModel):
+    org_id: str
+    user_id: str
+    subtenant_id: str | None = None
+
+
+@app.post("/v1/dev/token")
+async def sign_in(body: SignIn) -> dict[str, Any]:
+    """Demo sign-in, passed to identity-service, which refuses it unless dev mode is on."""
+    out: dict[str, Any] = await services.call("POST", "IDENTITY", "/v1/dev/token", "none", body.model_dump())
+    return out
+
+
+async def delegate(token: str, agent_name: str) -> tuple[str, str]:
+    agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
+    version = next((a["version_id"] for a in agents if a["name"] == agent_name), None)
+    if version is None:
+        raise PlatformError("NOT_FOUND", "no such agent")
+    out = await services.call("POST", "IDENTITY", "/v1/token:exchange", token, {"agent_version_id": version})
+    return out["access_token"], version
+
+
+async def session_of(claims: Claims, session_id: str) -> dict[str, Any]:
+    async with db.tx(claims.org_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM sessions WHERE session_id=$1 AND user_id=$2 AND subtenant_id IS NOT DISTINCT FROM $3",
+            session_id,
+            claims.sub,
+            claims.subtenant_id,
+        )
+    if row is None:
+        raise PlatformError("NOT_FOUND", "no such session")
+    return dict(row)
+
+
+async def history(claims: Claims, session_id: str) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT role, content FROM messages WHERE session_id=$1 ORDER BY created_at DESC, message_id DESC LIMIT 6",
+            session_id,
+        )
+    return [dict(r) for r in reversed(rows)]
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    channel: Literal["clover_device", "web_chat"]
+    target_agent: str = "merchant-support"
+    session_id: str | None = None
+    locale: str = "en-US"
+
+
+@app.post("/v1/messages", status_code=202)
+async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[str, str]:
+    token = authorization.split(" ", 1)[1]
+    trace_id = new_id("trc")
+    with request_trace(trace_id), span("channel", body.channel):
+        past: list[dict[str, Any]] = []
+        if body.session_id:
+            await session_of(claims, body.session_id)
+            past = await history(claims, body.session_id)
+        session_id = body.session_id or new_id("ses")
+        delegated, version = await delegate(token, body.target_agent)
+        # Screened before it is stored or passed on. If the check cannot run, the message is refused.
+        checked = await services.call(
+            "POST",
+            "GUARDRAIL",
+            "/v1/check",
+            delegated,
+            {
+                "checkpoint": "input",
+                "agent_version_id": version,
+                "trace_id": trace_id,
+                "org_id": claims.org_id,
+                "content": {"text": body.text},
+            },
+        )
+        if checked["action"] in ("block", "escalate"):
+            raise PlatformError("POLICY_DENIED", "this message cannot be processed")
+        text = checked["content"]["text"]
+        envelope = Envelope.model_validate(
+            {
+                "request_id": new_id("req"),
+                "session_id": session_id,
+                "trace_id": trace_id,
+                "org_id": claims.org_id,
+                "subtenant_id": claims.subtenant_id,
+                "channel": body.channel,
+                "content": {"text": text},
+                "locale": body.locale,
+                "actor": {
+                    "user_id": claims.sub,
+                    "roles": claims.roles,
+                    "auth_strength": "device_session" if body.channel == "clover_device" else "session",
+                },
+                "capabilities": CAPABILITIES[body.channel],
+                "target_agent": body.target_agent,
+                "trigger": {"type": "message"},
+                "received_at": datetime.now(UTC),
+            }
+        )
+        async with db.tx(claims.org_id) as conn:
+            await conn.execute(
+                "INSERT INTO sessions (org_id, session_id, subtenant_id, user_id, channel, agent_name) VALUES ($1,$2,$3,$4,$5,$6)"
+                " ON CONFLICT (org_id, session_id) DO UPDATE SET updated_at=now()",
+                claims.org_id,
+                session_id,
+                claims.subtenant_id,
+                claims.sub,
+                body.channel,
+                body.target_agent,
+            )
+            await conn.execute(
+                "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,'user',$5)",
+                claims.org_id,
+                new_id("msg"),
+                session_id,
+                trace_id,
+                text,
+            )
+        run = await services.call(
+            "POST",
+            "RUNTIME",
+            "/v1/runs",
+            delegated,
+            {"envelope": envelope.model_dump(mode="json"), "history": past},
+        )
+    return {
+        "session_id": session_id,
+        "run_id": run["run_id"],
+        "trace_id": trace_id,
+        "stream_url": f"/v1/streams/{session_id}",
+    }
+
+
+@app.get("/v1/streams/{session_id}")
+async def stream(session_id: str, claims: User, request: Request, after: str = "0") -> StreamingResponse:
+    await session_of(claims, session_id)
+
+    async def events() -> AsyncIterator[str]:
+        last = after
+        while not await request.is_disconnected():
+            batch: Any = await redis.xread(
+                {f"stream:{claims.org_id}:{session_id}": last}, block=5_000, count=50
+            )
+            if not batch:
+                yield ": keep-alive\n\n"
+            for _, entries in batch or []:
+                for last, item in entries:  # noqa: B020 - last is the resume point
+                    yield f"id: {last}\nevent: {item['event']}\ndata: {item['data']}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+class Answer(BaseModel):
+    option: Literal["approved", "rejected"]
+    session_id: str
+
+
+@app.post("/v1/confirmations/{request_id}", status_code=202)
+async def confirmation(request_id: str, body: Answer, claims: User, authorization: Auth) -> dict[str, str]:
+    token = authorization.split(" ", 1)[1]
+    session = await session_of(claims, body.session_id)
+    await services.call(
+        "POST", "APPROVAL", f"/v1/requests/{request_id}:decide", token, {"decision": body.option}
+    )
+    delegated, _ = await delegate(token, session["agent_name"])
+    out: dict[str, str] = await services.call(
+        "POST", "RUNTIME", "/v1/runs:resume", delegated, {"request_id": request_id}
+    )
+    return out
+
+
+class Feedback(BaseModel):
+    trace_id: str
+    type: Literal["thumbs", "correction"]
+    value: str = Field(max_length=2000)
+
+
+@app.post("/v1/feedback", status_code=201)
+async def feedback(body: Feedback, claims: User, authorization: Auth) -> dict[str, str]:
+    delegated, version = await delegate(authorization.split(" ", 1)[1], "merchant-support")
+    checked = await services.call(
+        "POST",
+        "GUARDRAIL",
+        "/v1/check",
+        delegated,
+        {
+            "checkpoint": "input",
+            "agent_version_id": version,
+            "org_id": claims.org_id,
+            "content": {"text": body.value},
+        },
+    )
+    event_id = new_id("evr")
+    async with db.tx(claims.org_id) as conn:
+        owned = await conn.fetchval(
+            "SELECT 1 FROM runs WHERE trace_id=$1 AND user_id=$2", body.trace_id, claims.sub
+        )
+        if not owned:
+            raise PlatformError("NOT_FOUND", "no such conversation")
+        await conn.execute(
+            "INSERT INTO feedback_events (org_id, event_id, trace_id, user_id, type, value) VALUES ($1,$2,$3,$4,$5,$6)",
+            claims.org_id,
+            event_id,
+            body.trace_id,
+            claims.sub,
+            body.type,
+            checked["content"]["text"],
+        )
+    return {"event_id": event_id}
+
+
+@app.get("/v1/sessions/{session_id}/messages")
+async def messages(session_id: str, claims: User) -> list[dict[str, Any]]:
+    await session_of(claims, session_id)
+    return json.loads(json.dumps(await history(claims, session_id)))  # type: ignore[no-any-return]
+
+
+app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))

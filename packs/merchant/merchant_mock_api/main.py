@@ -10,7 +10,7 @@ from common.errors import PlatformError
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from ulid import ULID
 
 db: TenantDB
@@ -116,3 +116,55 @@ async def create_case(body: CaseIn, claims: Caller) -> dict[str, Any]:
             body.summary,
         )
     return {"case_id": case_id, "kind": body.kind, "status": "open", "expected_response": "1 business day"}
+
+
+class Fixture(BaseModel):
+    subtenant_id: str = Field(pattern=r"^mer_ev_[a-z0-9_]+$")  # can never touch a demo merchant
+    user_id: str = Field(pattern=r"^usr_ev_[a-z0-9_]+$")
+    role: Literal["merchant_owner", "merchant_staff"]
+    firmware: str
+    drops: int
+    battery: int
+    update_fails: bool
+    deposit: Literal["PAID", "PENDING", "HELD"]
+
+
+@app.post("/fixtures", status_code=201)
+async def fixture(f: Fixture, claims: Caller) -> dict[str, str]:
+    """Create one throwaway merchant for an eval case."""
+    if env("FIXTURES", "false") != "true" or "platform_admin" not in claims.roles:
+        raise PlatformError("NOT_FOUND", "not found")
+    async with db.tx(claims.org_id) as conn:
+        org, held = claims.org_id, f.deposit == "HELD"
+        await conn.execute(
+            "INSERT INTO subtenants (org_id, subtenant_id, type, region) VALUES ($1,$2,'merchant','US')",
+            org,
+            f.subtenant_id,
+        )
+        await conn.execute(
+            "INSERT INTO users (org_id, user_id, email, roles, subtenant_ids) VALUES ($1,$2,$2,ARRAY[$3],ARRAY[$4])",
+            org,
+            f.user_id,
+            f.role,
+            f.subtenant_id,
+        )
+        await conn.execute(
+            "INSERT INTO mock_devices (org_id, subtenant_id, device_id, location, firmware, bluetooth_drops_today, battery_pct, update_fails)"
+            " VALUES ($1,$2,'dev_reader','loc_main',$3,$4,$5,$6)",
+            org,
+            f.subtenant_id,
+            f.firmware,
+            f.drops,
+            f.battery,
+            f.update_fails,
+        )
+        await conn.execute(
+            "INSERT INTO mock_deposits (org_id, subtenant_id, business_date, amount_usd, status, hold_reason, internal_risk_score)"
+            " VALUES ($1,$2,current_date - 1,912.40,$3,$4,$5)",
+            org,
+            f.subtenant_id,
+            f.deposit,
+            "RISK_REVIEW" if held else None,
+            0.71 if held else 0.05,
+        )
+    return {"subtenant_id": f.subtenant_id}

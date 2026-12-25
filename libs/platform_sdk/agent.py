@@ -1,0 +1,229 @@
+"""Platform SDK: the only way an agent graph reaches models, tools, guardrails and channels.
+
+A pack module exposes `build() -> AgentGraph`. Every node runs inside a span and the run limits (ORCH-F01, F05).
+"""
+
+import asyncio
+import hashlib
+import json
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
+
+import httpx2
+from common.auth import Claims
+from common.clients import Services
+from common.config import env
+from common.errors import PlatformError
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import StateGraph
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from opentelemetry.propagate import inject
+from schemas.envelope import Envelope
+from telemetry.setup import span
+
+MAX_STEPS, MAX_WALL_S, MAX_REPEATS, TOOL_RETRIES = 25, 120.0, 3, 2
+RETRYABLE = {"unavailable", "rate_limited", "in_progress"}
+Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+class StopRun(Exception):
+    """The run must end now and go to a human. reason is stored; user_message is shown."""
+
+    def __init__(self, reason: str, user_message: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.user_message = (
+            user_message or "I couldn't finish this myself, so I'm passing it to our support team."
+        )
+
+
+class AgentContext:
+    """Per-run handle. Holds the token, so it travels in the run config and is never checkpointed."""
+
+    def __init__(
+        self,
+        *,
+        claims: Claims,
+        token: str,
+        envelope: Envelope,
+        run_id: str,
+        definition: dict[str, Any],
+        history: list[dict[str, Any]],
+        attempts: list[dict[str, Any]],
+        services: Services,
+        emit: Emit,
+    ) -> None:
+        self.claims, self.token, self.envelope, self.run_id = claims, token, envelope, run_id
+        self.definition, self.history, self.attempts = definition, history, attempts
+        self._services, self.emit = services, emit
+        self._deadline = time.monotonic() + MAX_WALL_S  # waiting for a person does not count
+        self._steps = 0
+
+    def enter_step(self) -> None:
+        self._steps += 1
+        if self._steps > MAX_STEPS:
+            raise StopRun("max_steps")
+        if time.monotonic() > self._deadline:
+            raise StopRun("max_wall_time")
+
+    async def progress(self, message: str) -> None:
+        await self.emit("progress", {"message": message})
+
+    async def model(
+        self,
+        step: str,
+        *,
+        branch: str,
+        prompt: str,
+        use: str = "default",
+        steps: list[dict[str, Any]] | None = None,
+        results: dict[str, Any] | None = None,
+        as_json: bool = False,
+    ) -> dict[str, Any]:
+        """One model call: context-service builds the briefing, model-gateway screens, routes and meters it."""
+        e = self.envelope
+        ctx = await self._services.call(
+            "POST",
+            "CONTEXT",
+            "/v1/context:assemble",
+            self.token,
+            {
+                "org_id": e.org_id,
+                "subtenant_id": e.subtenant_id,
+                "trace_id": e.trace_id,
+                "run_id": self.run_id,
+                "agent_version_id": self.claims.actor,
+                "step": step,
+                "branch": branch,
+                "prompt": prompt,
+                "history": self.history,
+                "state": {"messages": steps or [], "tool_results": results or {}},
+                "query": e.content.text,
+            },
+        )
+        body: dict[str, Any] = {
+            "messages": ctx["messages"],
+            "metadata": self.definition["models"][use] | {"run_id": self.run_id, "trace_id": e.trace_id},
+        }
+        if ctx["tools"]:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t["name"].replace(".", "__"),
+                        "description": t["description"],
+                        "parameters": t["input_schema"],
+                    },
+                }
+                for t in ctx["tools"]
+            ]
+        if as_json:
+            body["response_format"] = {"type": "json_object"}
+        for attempt in range(TOOL_RETRIES + 1):
+            try:
+                out = await self._services.call("POST", "MODEL", "/v1/chat/completions", self.token, body)
+                message: dict[str, Any] = out["choices"][0]["message"]
+                return message
+            except PlatformError as exc:
+                if exc.code == "BUDGET_EXCEEDED":
+                    raise StopRun("budget_exceeded") from exc
+                if (
+                    exc.code not in ("UPSTREAM_ERROR", "UNAVAILABLE", "RATE_LIMITED")
+                    or attempt == TOOL_RETRIES
+                ):
+                    raise StopRun(f"model_{exc.code.lower()}") from exc
+                await asyncio.sleep(0.5 * 2**attempt)
+        raise AssertionError("unreachable")
+
+    async def tool(
+        self, name: str, args: dict[str, Any], *, call_key: str, confirmation_id: str | None = None
+    ) -> dict[str, Any]:
+        """call_key names this action within the run; retries and resumes reuse it, so it runs at most once."""
+        signature = hashlib.sha256(
+            json.dumps([name, args, confirmation_id], sort_keys=True).encode()
+        ).hexdigest()[:16]
+        if sum(a["signature"] == signature for a in self.attempts) >= MAX_REPEATS - 1:
+            raise StopRun("loop_detected")
+        e = self.envelope
+        meta = {
+            "org_id": e.org_id,
+            "subtenant_id": e.subtenant_id,
+            "trace_id": e.trace_id,
+            "run_id": self.run_id,
+            "agent_version_id": self.claims.actor,
+            "on_behalf_of": self.claims.sub,
+            "idempotency_key": hashlib.sha256(f"{self.run_id}:{call_key}".encode()).hexdigest(),
+        }
+        if confirmation_id:
+            meta["confirmation_id"] = confirmation_id
+        out: dict[str, Any] = {"outcome": "unavailable"}
+        for attempt in range(TOOL_RETRIES + 1):
+            try:
+                out = await self._call_gateway(name, args, meta)
+            except Exception:  # transport errors arrive wrapped in exception groups
+                out = {"outcome": "unavailable"}
+            if out["outcome"] not in RETRYABLE:
+                break
+            if attempt < TOOL_RETRIES:
+                await asyncio.sleep(0.5 * 2**attempt)
+        self.attempts.append({"tool": name, "outcome": out["outcome"], "signature": signature})
+        return out
+
+    async def _call_gateway(self, name: str, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        inject(headers)
+        http = httpx2.AsyncClient(headers=headers, timeout=20)
+        async with http, Client(streamable_http_client(env("MCP_GATEWAY_URL"), http_client=http)) as mcp:
+            result = await mcp.call_tool(name, args, meta=cast(Any, meta))
+        out = result.structured_content
+        if not isinstance(out, dict):
+            raise ValueError("gateway returned no structured outcome")
+        return out
+
+    async def guard_output(self, text: str) -> str:
+        try:
+            r = await self._services.call(
+                "POST",
+                "GUARDRAIL",
+                "/v1/check",
+                self.token,
+                {
+                    "checkpoint": "output",
+                    "agent_version_id": self.claims.actor,
+                    "trace_id": self.envelope.trace_id,
+                    "org_id": self.claims.org_id,
+                    "content": {"text": text},
+                },
+            )
+        except PlatformError as exc:
+            raise StopRun("guardrail_unavailable") from exc
+        if r["action"] in ("block", "escalate"):
+            raise StopRun("output_blocked")
+        return str(r["content"]["text"])
+
+
+Node = Callable[[Any, AgentContext], Awaitable[dict[str, Any]]]
+
+
+class AgentGraph:
+    """StateGraph whose nodes always run with a context, a span and limits. The runtime accepts nothing else."""
+
+    def __init__(self, state: type) -> None:
+        self.graph: Any = StateGraph(state)
+
+    def node(self, name: str, fn: Node) -> None:
+        async def run(state: Any, config: RunnableConfig) -> dict[str, Any]:
+            ctx: AgentContext = config["configurable"]["ctx"]
+            ctx.enter_step()
+            with span("step", name, **{"run_id": ctx.run_id}):
+                return await fn(state, ctx)
+
+        self.graph.add_node(name, run)
+
+    def edge(self, a: str, b: str) -> None:
+        self.graph.add_edge(a, b)
+
+    def branch(self, a: str, choose: Callable[[Any], str], targets: list[str]) -> None:
+        self.graph.add_conditional_edges(a, choose, targets)

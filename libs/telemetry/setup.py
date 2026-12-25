@@ -1,18 +1,21 @@
 """OpenTelemetry setup and GenAI span helper."""
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
 from fastapi import FastAPI
 from opentelemetry import trace
+from opentelemetry.context import attach, detach
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.propagate import extract
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+from ulid import ULID
 
 from telemetry.redaction import redact, redact_value
 
@@ -57,7 +60,32 @@ def instrument(app: FastAPI, service: str) -> None:
         provider.add_span_processor(BatchSpanProcessor(RedactingExporter(OTLPSpanExporter())))
         trace.set_tracer_provider(provider)
         HTTPXClientInstrumentor().instrument()
-    FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz")
+    FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz", exclude_spans=["send", "receive"])
+
+
+@contextmanager
+def remote_trace(headers: Mapping[str, str]) -> Iterator[None]:
+    """Continue the caller's trace where a library runs handlers outside the request context."""
+    token = attach(extract(headers))
+    try:
+        yield
+    finally:
+        detach(token)
+
+
+@contextmanager
+def request_trace(trace_id: str) -> Iterator[None]:
+    """Join the trace named by a trc_ id. A ULID is 128 bits, so it is used as the OpenTelemetry trace ID.
+
+    A run and its later resume share one trace this way.
+    """
+    raw = int(ULID.from_str(trace_id.removeprefix("trc_")))
+    parent = trace.SpanContext(raw, (raw & (2**64 - 1)) or 1, is_remote=True, trace_flags=trace.TraceFlags(1))
+    token = attach(trace.set_span_in_context(trace.NonRecordingSpan(parent)))
+    try:
+        yield
+    finally:
+        detach(token)
 
 
 @contextmanager

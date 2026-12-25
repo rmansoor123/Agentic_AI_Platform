@@ -22,7 +22,7 @@ pattern:
       deposit: {type: workflow, steps: [check_status, policy_gate, create_case, explain, await_resolution]}
     merge: {model: mid}
 instructions:
-  prompts: {router: support-router@1, system: support-device@13, deposit_explainer: support-deposit@14.1}
+  prompts: {router: support-router@2, system: support-device@13, deposit_explainer: support-deposit@14.1}
   tone: brief, friendly, plain language
 context:
   budget_tokens: 8000

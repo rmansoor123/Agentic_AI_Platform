@@ -1,16 +1,16 @@
 id,priority,milestone,status,tests
-ORCH-F01,P0,M1,not-started,
+ORCH-F01,P0,M1,tested,tests/unit/test_sdk.py::test_only_sdk_graphs_from_installed_packs_load
 ORCH-F02,P0,M2,not-started,
 ORCH-F03,P0,M2,not-started,
 ORCH-F04,P0,M2,not-started,
-ORCH-F05,P0,M1,not-started,
+ORCH-F05,P0,M1,tested,tests/unit/test_sdk.py::test_limits_stop_the_run tests/unit/test_sdk.py::test_budget_error_stops_without_a_retry
 ORCH-F06,P1,M2,not-started,
-ORCH-F07,P0,M1,not-started,
-ORCH-F08,P0,M1,not-started,
+ORCH-F07,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
+ORCH-F08,P0,M1,tested,tests/unit/test_sdk.py::test_failures_are_retried_twice_then_escalated
 ORCH-F09,P0,M7,not-started,
 ORCH-F10,P1,M7,not-started,
 ORCH-F11,P0,M4,not-started,
-ORCH-F12,P1,M1,not-started,
+ORCH-F12,P1,M1,tested,tests/integration/test_bakery.py::test_vague_message_gets_a_question
 ORCH-N01,P1,M9,not-started,
 ORCH-N02,P1,M9,not-started,
 CTX-F01,P0,M1,tested,tests/integration/test_models.py::test_context_uses_pinned_prompt_branch_tools_and_is_logged tests/unit/test_context.py::test_sections_keep_their_order
@@ -88,7 +88,7 @@ TRUST-F07,P0,M3,not-started,
 TRUST-F08,P0,"M1 (tools), M3 (all)",tested,tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded
 TRUST-F09,P1,M3,not-started,
 TRUST-F10,P0,M3,not-started,
-TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
+TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_bakery.py::test_maria_end_to_end tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
 TRUST-F12,P1,M7,not-started,
 TRUST-F13,P2,M3,not-started,
 TRUST-F20,P0,M3,not-started,
@@ -105,7 +105,7 @@ TRUST-F30,P1,M5,not-started,
 TRUST-F31,P0,"M3 (basic), M5 (all)",not-started,
 TRUST-F32,P1,"M6, M9",not-started,
 TRUST-N01,P1,M9,not-started,
-EVAL-F01,P0,M1,not-started,
+EVAL-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_eval_runs_from_the_api tests/unit/test_scoring.py::test_each_check_can_fail
 EVAL-F02,P0,M4,not-started,
 EVAL-F03,P0,M4,not-started,
 EVAL-F04,P0,M4,not-started,
@@ -118,9 +118,9 @@ EVAL-F10,P2,M4,not-started,
 EVAL-F11,P2,M5,not-started,
 EVAL-F12,P0,M4,not-started,
 EVAL-N01,P1,M4,not-started,
-OBS-F01,P0,M1,not-started,
-OBS-F02,P0,M1,not-started,
-OBS-F03,P0,M1,not-started,
+OBS-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
+OBS-F02,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
+OBS-F03,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F04,P0,M5,not-started,
 OBS-F05,P1,M5,not-started,
 OBS-F06,P0,M5,not-started,
@@ -133,15 +133,15 @@ REG-F03,P0,M6,not-started,
 REG-F04,P1,M5,not-started,
 REG-F05,P0,M3,not-started,
 REG-F06,P1,M5,not-started,
-CHAN-F01,P0,M1,not-started,
-CHAN-F02,P0,M1,not-started,
-CHAN-F03,P0,M1,not-started,
+CHAN-F01,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
+CHAN-F02,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
+CHAN-F03,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F04,P1,M7,not-started,
 CHAN-F05,P1,M7,not-started,
 CHAN-F06,P0,M7,not-started,
 CHAN-F07,P1,M7,not-started,
 CHAN-F08,P1,M2,not-started,
-CHAN-F09,P0,M1,not-started,
+CHAN-F09,P0,M1,tested,tests/integration/test_bakery.py::test_feedback_is_stored_with_the_trace
 CHAN-F10,P0,M5,not-started,
 CHAN-F11,P2,M10,not-started,
 CHAN-F12,P2,M10,not-started,

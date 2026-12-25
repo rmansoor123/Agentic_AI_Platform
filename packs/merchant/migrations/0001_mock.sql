@@ -3,7 +3,7 @@ CREATE TABLE mock_devices (
   firmware text NOT NULL, bluetooth_drops_today int NOT NULL, battery_pct int NOT NULL,
   update_fails boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (org_id, device_id)
+  PRIMARY KEY (org_id, subtenant_id, device_id)
 );
 CREATE TABLE mock_deposits (
   org_id text NOT NULL, subtenant_id text NOT NULL, business_date date NOT NULL, amount_usd numeric NOT NULL,

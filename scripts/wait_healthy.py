@@ -6,8 +6,9 @@ import sys
 import time
 import urllib.request
 
-compose, otel_port, deadline = sys.argv[2:], sys.argv[1], time.time() + 180
+compose, otel_port, deadline = sys.argv[2:], sys.argv[1], time.time() + 240
 bad: dict[str, str] = {}
+restarts: dict[str, int] = {}
 while time.time() < deadline:
     raw = subprocess.run(
         [*compose, "ps", "-a", "--format", "json"], capture_output=True, text=True, check=True
@@ -28,10 +29,15 @@ while time.time() < deadline:
             ok = state == "running"  # its real health is part of policy-service's
         else:
             ok = state == "running" and health == "healthy"
+        if state == "restarting":
+            restarts[name] = restarts.get(name, 0) + 1
+            if restarts[name] >= 3:
+                subprocess.run([*compose, "logs", "--tail", "25", name])
+                sys.exit(f"{name} is crash-looping")
         if not ok:
             bad[name] = f"{state} {health}"
     if seen and not bad:
         print(f"all {seen} containers healthy")
         sys.exit(0)
     time.sleep(2)
-sys.exit(f"not healthy after 180 s: {bad}")
+sys.exit(f"not healthy after 240 s: {bad}")

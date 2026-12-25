@@ -13,12 +13,23 @@ if path.exists():
     sys.exit(0)
 key = Ed25519PrivateKey.generate()
 b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+public, secret = "pk-lf-" + secrets.token_hex(16), "sk-lf-" + secrets.token_hex(16)
 lines = {
+    "LANGFUSE_PUBLIC_KEY": public,
+    "LANGFUSE_SECRET_KEY": secret,
+    "LANGFUSE_AUTH": b64(f"{public}:{secret}".encode()),
+    "LANGFUSE_ENCRYPTION_KEY": secrets.token_hex(32),
+    "LANGFUSE_UI_PASSWORD": secrets.token_hex(12),
+    **{
+        k: secrets.token_hex(24)
+        for k in ("LANGFUSE_DB_PASSWORD", "LANGFUSE_SALT", "CLICKHOUSE_PASSWORD", "MINIO_PASSWORD")
+    },
     "POSTGRES_PASSWORD": secrets.token_hex(24),
     "APP_DB_PASSWORD": secrets.token_hex(24),
     "JWT_PRIVATE_KEY": b64(key.private_bytes_raw()),
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
     "LITELLM_MASTER_KEY": "sk-" + secrets.token_hex(24),
+    "CHECKPOINT_KEY": secrets.token_hex(32),
     "AUTH_DEV_MODE": "true",
     "OPENAI_API_KEY": "",
     "ANTHROPIC_API_KEY": "",

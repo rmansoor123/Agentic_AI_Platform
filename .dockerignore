@@ -6,4 +6,5 @@
 !migrations
 !scripts
 !packs
+!apps
 **/__pycache__

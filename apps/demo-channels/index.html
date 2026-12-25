@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Merchant POS demo</title>
+<style>
+:root{--ink:#1c2320;--muted:#5d6862;--line:#d9dfdb;--bg:#eef1ef;--card:#fff;--accent:#1d6b4a;--soft:#e4f0ea;--warn:#8a4b08}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px}
+.shell{width:min(100%,440px);height:min(860px,calc(100vh - 32px));background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+body.device .shell{border:10px solid #232826;border-radius:28px}
+body.web .shell{width:min(100%,760px)}
+header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:16px;margin:0;flex:1}
+select,button,input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#fff;color:inherit;min-height:44px}
+button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #6bb392;outline-offset:2px}
+#log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:85%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{align-self:flex-end;background:var(--accent);color:#fff}
+.agent{background:var(--soft)}
+.note{color:var(--muted);font-size:14px}
+.confirm{border:1px solid var(--accent);border-radius:12px;padding:14px;display:grid;gap:10px}
+.confirm h2{font-size:16px;margin:0}.confirm p{margin:0}.row{display:flex;gap:8px;flex-wrap:wrap}
+.error{color:var(--warn)}
+form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}form input{flex:1;min-width:0}
+</style>
+</head>
+<body class="device">
+<main class="shell">
+  <header>
+    <h1>Merchant POS support</h1>
+    <select id="who" aria-label="Signed in as"><option value="usr_maria">Maria, owner</option><option value="usr_leo">Leo, staff</option></select>
+    <select id="surface" aria-label="Channel"><option value="clover_device">Device</option><option value="web_chat">Web chat</option></select>
+  </header>
+  <div id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+  <form id="form"><input id="text" aria-label="Message" placeholder="Describe the problem" autocomplete="off" maxlength="4000"><button class="primary" id="send">Send</button></form>
+</main>
+<script>
+const $=id=>document.getElementById(id), log=$('log');
+let token,session,last='0',reader,bubble,note;
+const add=(cls,text='')=>{const d=document.createElement('div');d.className=cls;d.textContent=text;log.append(d);log.scrollTop=log.scrollHeight;return d};
+const busy=b=>{$('send').disabled=b;if(!b)$('text').focus()};
+async function api(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw new Error(j.detail||'Request failed'); return j}
+function fail(){add('note error','Support is unavailable right now. Please try again, or call the number on your statement.');busy(false)}
+async function start(){
+  reader?.abort();token=session=null;last='0';log.textContent='';document.body.className=$('surface').value==='web_chat'?'web':'device';
+  add('note','Ask about a card reader or a deposit.');
+  try{token=(await api('/v1/dev/token',{org_id:'org_demo',user_id:$('who').value,subtenant_id:'mer_maria_bakery'})).access_token;busy(false)}catch{fail()}}
+const on={
+  progress:d=>{note??=add('note');note.textContent=d.message},
+  token:d=>{note?.remove();note=null;bubble??=add('msg agent');bubble.textContent+=d.text;log.scrollTop=log.scrollHeight},
+  confirmation_request:d=>{note?.remove();note=null;const c=add('confirm');c.setAttribute('role','group');
+    const h=document.createElement('h2');h.textContent=d.title;const p=document.createElement('p');p.textContent=d.body;const row=document.createElement('div');row.className='row';
+    d.options.forEach((o,i)=>{const b=document.createElement('button');b.type='button';b.textContent=o.label;if(!i)b.className='primary';
+      b.onclick=async()=>{row.remove();p.textContent='You chose: '+o.label;try{await api('/v1/confirmations/'+d.request_id,{option:o.id,session_id:session})}catch{fail()}};row.append(b)});
+    c.append(h,p,row);log.scrollTop=log.scrollHeight;row.firstChild.focus()},
+  handoff:()=>add('note','A person on our team has been given the details.'),
+  done:d=>{const row=add('row');bubble=note=null;
+    ['Helpful','Not helpful'].forEach((t,i)=>{const b=document.createElement('button');b.type='button';b.textContent=t;
+      b.onclick=async()=>{try{await api('/v1/feedback',{trace_id:d.trace_id,type:'thumbs',value:i?'down':'up'});row.textContent='Thanks for the feedback.'}catch{row.textContent='Feedback was not saved.'}};row.append(b)});
+    log.scrollTop=log.scrollHeight;busy(false)}};
+async function listen(){
+  reader=new AbortController();const mine=reader;
+  while(!mine.signal.aborted){try{
+    const r=await fetch(`/v1/streams/${session}?after=${last}`,{headers:{authorization:'Bearer '+token},signal:mine.signal});if(!r.ok)throw 0;
+    const rd=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf='';
+    for(;;){const{value,done}=await rd.read();if(done)break;buf+=value;let i;
+      while((i=buf.indexOf('\n\n'))>=0){const f={};buf.slice(0,i).split('\n').forEach(l=>{const k=l.indexOf(': ');if(k>0)f[l.slice(0,k)]=l.slice(k+2)});buf=buf.slice(i+2);
+        if(f.event){last=f.id;on[f.event]?.(JSON.parse(f.data))}}}
+  }catch{if(mine.signal.aborted)return;await new Promise(r=>setTimeout(r,1500))}}}
+$('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||$('send').disabled)return;$('text').value='';add('msg user',text);busy(true);
+  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch{fail()}};
+$('who').onchange=$('surface').onchange=start;start();
+</script>
+</body>
+</html>

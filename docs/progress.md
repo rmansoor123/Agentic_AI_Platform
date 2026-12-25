@@ -15,41 +15,40 @@ Demo: `make down && make up`, then `curl localhost:18001/healthz`.
 ### Known gaps
 - CI has not run on GitHub: the repo has no remote. The same checks pass locally (`make ci scan-image`).
 - Sign-in is a passwordless stub (`AUTH_DEV_MODE`), replaced by OIDC in M3.
-- Spans go to the collector's debug output until Langfuse arrives in M1.
 - Containers join the stack when first needed (ADR-0008).
 
-## M1 Thin slice: in progress
+## M1 Thin slice: done, 2026-12-25. Waiting for the owner's review.
 
-### Tool plane: done, 2026-12-25
+Demo: `make demo-m1`, then the steps in README.md.
 
-Tested through the real gateway, OPA, Redis, Postgres and MCP servers (`make integration`).
+| Area | Requirements | Evidence |
+| --- | --- | --- |
+| Channels | CHAN-F01-F03, F09 | Maria's request in a real browser: streaming, confirmation card, feedback |
+| Runtime | ORCH-F01, F05, F07, F08, F12 | Limits, retries, pause and resume, clarifying question |
+| Context | CTX-F01, F02, F09, F10 | Pinned immutable prompts, wrapped untrusted text, snapshot per step |
+| Models | GW-F01-F03, F08, F09 | Ollama and OpenAI behind one endpoint; budgets; masking; cost per call |
+| Tools | TOOL-F01, F02, F04, F05 (minimal), F07, F10 | See tests/integration/test_tools.py |
+| Trust | TRUST-F04 (input, output), F08 (tools), F11 (confirm) | OPA decisions, bound confirmations, rewritten promises |
+| Registry, seed | REG-F01, OPS-F02, INFRA-F02 | Owner and cost center mandatory; seed can be repeated |
+| Tracing | OBS-F01-F03 | One Langfuse trace from channel to tools, without the account number |
+| Evals | EVAL-F01 | 20 cases, below |
 
-| Requirement | Evidence |
-| --- | --- |
-| TOOL-F01, F02 | MCP servers sit on an internal network; agents list only granted tools |
-| TOOL-F04, F05 (minimal), TRUST-F08 (tools) | Schema validation, then OPA; missing input fields mean deny |
-| TOOL-F07 | Replay, conflict, five concurrent calls, and Redis down (writes refused, reads allowed) |
-| TOOL-F10 | One redacted record per call, including denials |
-| TRUST-F11 (confirm) | Answers are bound to one action; agents and other users cannot give them |
-| REG-F01, OPS-F02, INFRA-F02 | Registry with mandatory owner and cost center; seed can be repeated |
+### Eval results, support-golden@v0 (20 cases)
 
-### Guardrails: done, 2026-12-25
+| Models | Passed | Valid tool arguments | Deposit policy | Median | Cost per case |
+| --- | --- | --- | --- | --- | --- |
+| Mix: Ollama routes, OpenAI uses tools | 20, 20 | 100% | 100% | 4.7-6.3 s | $0.0002 |
+| OpenAI only | 19, 19 | 100% | 100% | 5.4-6.7 s | $0.0003 |
+| Ollama only | 15 | 95.6% | 100% | 7.1 s | $0 |
 
-TRUST-F04 (input and output checkpoints): card, bank and SSN values are masked, and promises about funds
-or internal risk reasons are rewritten. The rules live in the merchant pack. Nothing calls the service until
-agent-runtime and model-gateway exist.
-
-### Remaining
-- model-gateway (GW-F01-F03, F08, F09), context-service (CTX-F01, F02, F09, F10)
-- agent-runtime and the bakery agent (ORCH-F01, F05, F07, F08, F12)
-- channel-gateway, web chat and simulated device (CHAN-F01-F03, F09)
-- Langfuse tracing (OBS-F01-F03), 20-case eval harness (EVAL-F01)
-
-### Needs from the owner
-- A model provider key in `.env` (OPENAI_API_KEY or ANTHROPIC_API_KEY).
-- Docker memory for Langfuse; the fraud dashboard is still in use by another session.
+The first mix run scored 19; its miss led to support-router@2, so these cases are no longer unseen for the
+router. Ollama latency was measured while another project shared it. Twenty cases cannot separate 19 from 20.
 
 ### Known gaps
 - Token exchange proves the user, not the agent; the agent's own credential is M3 (TRUST-F01).
-- knowledge.search_knowledge is left out of the bakery agent until knowledge-service exists (M2).
-- A write whose outcome is unknown is stored as failed, so its key can never run it twice.
+- A run interrupted by a runtime crash is not resumed until M2 (ORCH-F03).
+- No knowledge or memory yet; those sections of the context are empty until M2.
+- Wording: the deposit reply can tell a calm merchant that they sound upset.
+- CI has not run on GitHub: the repo has no remote.
+
+Next: M2, runtime depth. Not started; CLAUDE.md says to wait for the owner.

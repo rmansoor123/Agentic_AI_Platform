@@ -41,7 +41,12 @@ async def agent_token(user="usr_maria"):
     token = await user_token(user)
     async with httpx.AsyncClient() as c:
         agents = (await c.get(REGISTRY + "/v1/agents", headers={"Authorization": f"Bearer {token}"})).json()
-    r = await post(IDENTITY, "/v1/token:exchange", token, agent_version_id=agents[0]["version_id"])
+    r = await post(
+        IDENTITY,
+        "/v1/token:exchange",
+        token,
+        agent_version_id=next(a["version_id"] for a in agents if a["name"] == "merchant-support"),
+    )
     return r.json()["access_token"]
 
 
@@ -255,8 +260,10 @@ def test_other_services_cannot_reach_mcp_servers_directly():
 @pytest.mark.req("INFRA-F02")
 async def test_seed_is_idempotent(owner):
     # make integration seeds twice before the tests run.
-    assert await owner.fetchval("SELECT count(*) FROM agent_versions WHERE org_id='org_demo'") == 1
-    assert await owner.fetchval("SELECT count(*) FROM mock_devices") == 3
+    assert await owner.fetchval("SELECT count(*) FROM agent_versions WHERE org_id='org_demo'") == 3
+    assert (
+        await owner.fetchval("SELECT count(*) FROM mock_devices WHERE subtenant_id='mer_maria_bakery'") == 3
+    )
 
 
 @pytest.mark.req("TOOL-F07")

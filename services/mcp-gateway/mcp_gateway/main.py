@@ -24,7 +24,7 @@ from mcp.server import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from redis.asyncio import Redis
 from telemetry.redaction import redact
-from telemetry.setup import span
+from telemetry.setup import remote_trace, span
 
 from mcp_gateway.idempotency import Idempotency
 
@@ -202,7 +202,10 @@ async def run(
 async def call_tool(ctx: Any, params: t.CallToolRequestParams) -> t.CallToolResult:
     claims, token = caller(ctx)
     args, meta, started = params.arguments or {}, dict(ctx.meta or {}), time.monotonic()
-    with span("execute_tool", params.name, **{"gen_ai.tool.name": params.name, "org_id": claims.org_id}) as s:
+    with (
+        remote_trace(ctx.request.headers),
+        span("execute_tool", params.name, **{"gen_ai.tool.name": params.name, "org_id": claims.org_id}) as s,
+    ):
         try:
             out = await run(params.name, args, meta, claims, token)
         except PlatformError as exc:

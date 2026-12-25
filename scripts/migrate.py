@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import asyncpg
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 
 async def main() -> None:
@@ -21,6 +22,16 @@ async def main() -> None:
                 await conn.execute(path.read_text())
                 await conn.execute("INSERT INTO ops.migrations VALUES ($1)", str(path))
             print("applied", str(path))
+    await conn.execute("CREATE SCHEMA IF NOT EXISTS checkpoints")
+    # LangGraph owns these tables. They hold encrypted blobs keyed by "org:run"; only agent-runtime has the key.
+    async with AsyncPostgresSaver.from_conn_string(
+        os.environ["OWNER_DATABASE_URL"] + "?options=-csearch_path%3Dcheckpoints"
+    ) as saver:
+        await saver.setup()
+    await conn.execute(
+        "GRANT USAGE ON SCHEMA checkpoints TO platform_app;"
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA checkpoints TO platform_app"
+    )
     await conn.close()
 
 
