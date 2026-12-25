@@ -1,0 +1,3 @@
+# Lower priority number is tried first within a tier. Ollama serves classification; OpenAI serves tool use.
+- {model_id: qwen2.5-7b, provider: ollama, tier: small, capabilities: [classify, extract], residency: [US, EU], allowed_uses: [internal, merchant_confidential], priority: 10}
+- {model_id: gpt-4o-mini, provider: openai, tier: mid, capabilities: [tool_calling, reasoning, generate], residency: [US], allowed_uses: [internal, merchant_confidential], priority: 10}

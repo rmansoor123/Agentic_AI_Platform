@@ -120,6 +120,50 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:main-stable
+    restart: unless-stopped
+    mem_limit: 1536m
+    command: ["--config", "/etc/litellm.yaml", "--port", "4000"]
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run make env}
+    volumes: ["./deploy/litellm/config.yaml:/etc/litellm.yaml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=2)"]
+      interval: 5s
+      start_period: 40s
+      retries: 12
+  model-gateway:
+    <<: *service
+    command: ["uvicorn", "model_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    ports: ["127.0.0.1:${PORT_MODEL:-18007}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      litellm: {condition: service_healthy}
+    healthcheck: *health
+  context-service:
+    <<: *service
+    command: ["uvicorn", "context_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      REGISTRY_URL: http://registry-service:8000
+    ports: ["127.0.0.1:${PORT_CONTEXT:-18008}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
   mcp-gateway:
     <<: *service
     command: ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -192,6 +236,7 @@ services:
       OWNER_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
       IDENTITY_URL: http://identity-service:8000
       REGISTRY_URL: http://registry-service:8000
+      CONTEXT_URL: http://context-service:8000
 networks:
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
 volumes:

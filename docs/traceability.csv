@@ -13,16 +13,16 @@ ORCH-F11,P0,M4,not-started,
 ORCH-F12,P1,M1,not-started,
 ORCH-N01,P1,M9,not-started,
 ORCH-N02,P1,M9,not-started,
-CTX-F01,P0,M1,not-started,
-CTX-F02,P0,M1,not-started,
+CTX-F01,P0,M1,tested,tests/integration/test_models.py::test_context_uses_pinned_prompt_branch_tools_and_is_logged tests/unit/test_context.py::test_sections_keep_their_order
+CTX-F02,P0,M1,tested,tests/integration/test_models.py::test_prompt_versions_are_immutable_and_pinned
 CTX-F03,P0,M2,not-started,
 CTX-F04,P0,M2,not-started,
 CTX-F05,P0,M2,not-started,
 CTX-F06,P1,M2,not-started,
 CTX-F07,P1,M2,not-started,
 CTX-F08,P1,M2,not-started,
-CTX-F09,P0,M1,not-started,
-CTX-F10,P0,M1,not-started,
+CTX-F09,P0,M1,tested,tests/unit/test_context.py::test_untrusted_text_is_wrapped_and_cannot_break_out tests/unit/test_context.py::test_pii_is_masked_everywhere
+CTX-F10,P0,M1,tested,tests/integration/test_models.py::test_context_uses_pinned_prompt_branch_tools_and_is_logged
 CTX-F11,P2,M2,not-started,
 CTX-N01,P1,M9,not-started,
 MEM-F01,P0,M2,not-started,
@@ -50,15 +50,15 @@ KNOW-F09,P2,M4,not-started,
 KNOW-F10,P1,M3,not-started,
 KNOW-F11,P0,M4,not-started,
 KNOW-N01,P1,M9,not-started,
-GW-F01,P0,M1,not-started,
-GW-F02,P0,M1,not-started,
-GW-F03,P0,M1,not-started,
+GW-F01,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
+GW-F02,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
+GW-F03,P0,M1,tested,tests/integration/test_models.py::test_budget_stops_the_run
 GW-F04,P0,M2,not-started,
 GW-F05,P1,M8,not-started,
 GW-F06,P2,M5,not-started,
 GW-F07,P1,M5,not-started,
-GW-F08,P0,M1,not-started,
-GW-F09,P0,M1,not-started,
+GW-F08,P0,M1,tested,tests/integration/test_models.py::test_provider_never_sees_a_bank_number
+GW-F09,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
 GW-F10,P1,M4,not-started,
 GW-F11,P2,M5,not-started,
 GW-N01,P1,M9,not-started,

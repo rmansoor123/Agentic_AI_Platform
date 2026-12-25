@@ -18,6 +18,7 @@ lines = {
     "APP_DB_PASSWORD": secrets.token_hex(24),
     "JWT_PRIVATE_KEY": b64(key.private_bytes_raw()),
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
+    "LITELLM_MASTER_KEY": "sk-" + secrets.token_hex(24),
     "AUTH_DEV_MODE": "true",
     "OPENAI_API_KEY": "",
     "ANTHROPIC_API_KEY": "",

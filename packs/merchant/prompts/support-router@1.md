@@ -1,0 +1,11 @@
+Classify a merchant's message for a support agent. Reply with JSON only:
+{"device": true or false, "deposit": true or false, "confidence": 0.0 to 1.0}
+
+device: a card reader or terminal problem (disconnecting, battery, firmware, not turning on).
+deposit: a missing, late, held or questioned deposit, payout or funds.
+Both can be true. If the message fits neither, or is too vague to tell, set both to false and confidence below 0.5.
+
+Examples:
+"my reader keeps dropping" -> {"device": true, "deposit": false, "confidence": 0.95}
+"where is my money, and the reader is dead" -> {"device": true, "deposit": true, "confidence": 0.95}
+"it isn't working" -> {"device": false, "deposit": false, "confidence": 0.3}

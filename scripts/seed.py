@@ -56,6 +56,20 @@ async def records() -> None:
             MER,
             date.today() - timedelta(days=1),
         )
+    for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
+        await c.execute(
+            "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id,model_id) DO UPDATE SET provider=$3, tier=$4,"
+            " capabilities=$5, residency=$6, allowed_uses=$7, priority=$8",
+            ORG,
+            m["model_id"],
+            m["provider"],
+            m["tier"],
+            m["capabilities"],
+            m["residency"],
+            m["allowed_uses"],
+            m["priority"],
+        )
     await c.close()
 
 
@@ -80,6 +94,13 @@ async def pack() -> None:
                 },
             }
             (await c.put(registry + "/v1/tools", json=tool)).raise_for_status()
+        for path in sorted(Path("packs/merchant/prompts").glob("*.md")):
+            name, _, version = path.stem.partition("@")
+            r = await c.post(
+                os.environ["CONTEXT_URL"] + "/v1/prompts",
+                json={"name": name, "version": version, "template": path.read_text()},
+            )
+            r.raise_for_status()
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
