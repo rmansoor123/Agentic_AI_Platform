@@ -12,6 +12,4 @@ jobs:
       - run: uv sync --frozen
       - run: make ci
       - name: container scan
-        run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 \
-            image --severity CRITICAL --ignore-unfixed --exit-code 1 agent-platform:dev
+        run: make scan-image

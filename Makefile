@@ -1,4 +1,4 @@
-.PHONY: env up down test ci lint unit integration trace scan
+.PHONY: env up down test ci lint unit integration trace scan scan-image
 COMPOSE = docker compose
 TEST_ENV = PORT_POSTGRES=18532 PORT_IDENTITY=18101 PORT_OTEL_HEALTH=18233
 TEST = $(TEST_ENV) docker compose -p agent-platform-test
@@ -23,5 +23,8 @@ trace:
 scan:
 	docker run --rm -v "$(CURDIR):/repo:ro" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --redact --no-banner
 	uv run pip-audit
-ci: lint unit integration scan
+scan-image:     ## critical, fixable vulnerabilities fail; the volume caches the scanner database
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v agent-platform-trivy:/root/.cache \
+	  aquasec/trivy:0.58.1 image --severity CRITICAL --ignore-unfixed --exit-code 1 --quiet agent-platform:dev
+ci: lint unit scan integration
 	uv run python scripts/traceability.py --check

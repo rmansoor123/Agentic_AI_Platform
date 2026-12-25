@@ -103,5 +103,5 @@ def test_test_stack_is_separate_and_disposable():
 @pytest.mark.req("XC-SEC-06")
 def test_ci_scans_dependencies_and_containers():
     assert "make ci" in (ci := Path(".github/workflows/ci.yml").read_text())
-    assert "trivy" in ci and "--exit-code 1" in ci
-    assert "pip-audit" in Path("Makefile").read_text()
+    make = Path("Makefile").read_text()
+    assert "make scan-image" in ci and "trivy" in make and "--exit-code 1" in make and "pip-audit" in make

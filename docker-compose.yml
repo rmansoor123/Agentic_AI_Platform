@@ -2,7 +2,7 @@
 name: agent-platform
 x-service: &service
   image: agent-platform:dev
-  build: .
+  pull_policy: never  # built once, by the migrate service
   restart: unless-stopped
   mem_limit: 256m
   security_opt: ["no-new-privileges:true"]
@@ -42,6 +42,8 @@ services:
     ports: ["127.0.0.1:${PORT_OTEL_HEALTH:-18133}:13133"]
   migrate:
     <<: *service
+    build: .
+    pull_policy: build
     restart: "no"
     command: ["python", "scripts/migrate.py"]
     environment:
