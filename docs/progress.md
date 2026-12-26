@@ -123,7 +123,7 @@ adds adversarial sets. The machine was shared with another project during the ru
 - CI has not run on GitHub: the repo has no remote.
 
 
-## M4 Evals and release gate: built, 2026-12-25. Waiting for the owner's review.
+## M4 Evals and release gate: done, 2026-12-25. Waiting for the owner's review.
 
 Demo: `make demo-m4`, then steps 9 and 10 in README.md.
 
@@ -157,6 +157,8 @@ Demo: `make demo-m4`, then steps 9 and 10 in README.md.
 - A safety check that timed out under load ended the run for good. It is now an error that is tried again.
 
 ### Known gaps
+- In a chat that returns to the same deposit, the agent opens a new review case each time: simulated Maria got three case
+  numbers for one deposit. No check looks for it, and the judges gave that chat 5 out of 5.
 - The judges are not calibrated: no person has labelled anything yet, so no rubric can block a release.
 - Our own output rules and phrase lists were adjusted after failures in these same datasets, and router prompt 4 after golden
   failures. The datasets come from templates we wrote. So 100% here does not mean 100% on real merchants.
