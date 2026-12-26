@@ -216,7 +216,10 @@ tests failed while the OpenAI account was out of credits (error 429). It has to 
 | Definition schema, safety rules, `make validate` | DEV-F01, F02 | Built; own live tests pass |
 | Reviews by risk tier, agent status, retirement | DEV-F05, F11, REG-F03, TRUST-F27 | Built; own live tests pass; no portal page yet |
 
-Seeding a fresh stack also needs embeddings, so a clean install cannot be tested right now. Not yet verified: OpenAI refuses calls since 2026-12-26 because the account has no credits. Live tests that need gpt-4o-mini or
+Search and memory moved to a local embedding model on 2026-12-26 (ADR-0029), asked for by the owner. Recall on
+retrieval-golden@v1 is unchanged: 0.972 and 0.980 in the top three, 1.0 in the top five. A fresh install works without OpenAI.
+
+Not yet verified: OpenAI refuses calls since 2026-12-26 because the account has no credits. Live tests that need gpt-4o-mini or
 embeddings fail until then (after the second slice: 4 of 57 in the files it touches: 2 in test_trust.py, 1 in test_live_quality.py, 1 in
 test_versions.py where the local model took over and skipped a step). The full integration run is
 due for M5 and for every M6 slice as soon as credits are back.

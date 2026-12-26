@@ -29,7 +29,7 @@ log = logging.getLogger("memory-service")
 db: TenantDB
 services: Services
 tasks: set[asyncio.Task[None]] = set()
-SAME, RELATED = 0.97, 0.45
+SAME, RELATED = 0.97, 0.35  # measured for all-MiniLM-L6-v2: opposites reach 0.90, unrelated facts 0.24
 
 EXTRACT = """Find lasting facts in a customer's message to support: things still true next month, such as opening hours,
 contact preferences, how the business works, or how the person likes to be helped. Leave out the problem they are

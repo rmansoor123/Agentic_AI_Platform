@@ -7,6 +7,9 @@ RUN uv sync --frozen --no-dev --no-cache
 ENV RERANK_DIR=/opt/rerank
 ADD --chmod=755 https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/a09144355adeed5f58c8ed011d209bf8ee5a1fec/onnx/model.onnx /opt/rerank/model.onnx
 ADD --chmod=755 https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/a09144355adeed5f58c8ed011d209bf8ee5a1fec/tokenizer.json /opt/rerank/tokenizer.json
+ENV EMBEDDING_DIR=/opt/embedding
+ADD --chmod=755 --checksum=sha256:6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/c9745ed1d9f207416be6d2e6f8de32d1f16199bf/onnx/model.onnx /opt/embedding/model.onnx
+ADD --chmod=755 --checksum=sha256:be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/c9745ed1d9f207416be6d2e6f8de32d1f16199bf/tokenizer.json /opt/embedding/tokenizer.json
 ENV INJECTION_DIR=/opt/injection
 ADD --chmod=755 --checksum=sha256:f0ea7f239f765aedbde7c9e163a7cb38a79c5b8853d3f76db5152172047b228c https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2/resolve/90c9989b1a342275dd0d1a95aad283c04e075671/onnx/model.onnx /opt/injection/model.onnx
 ADD --chmod=755 --checksum=sha256:752fe5f0d5678ad563e1bd2ecc1ddf7a3ba7e2024d0ac1dba1a72975e26dff2f https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2/resolve/90c9989b1a342275dd0d1a95aad283c04e075671/onnx/tokenizer.json /opt/injection/tokenizer.json

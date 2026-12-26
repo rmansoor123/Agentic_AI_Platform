@@ -47,6 +47,7 @@ services:
     ports: ["127.0.0.1:${PORT_OTEL_HEALTH:-18133}:13133"]
   migrate:
     <<: *service
+    mem_limit: 768m   # makes new vectors after a change of embedding model
     build: .
     pull_policy: build
     restart: "no"
@@ -261,6 +262,7 @@ services:
       retries: 12
   model-gateway:
     <<: *service
+    mem_limit: 640m   # local embedding model
     command: ["uvicorn", "model_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
@@ -271,7 +273,6 @@ services:
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
       LITELLM_URL: http://litellm:4000
-      EMBEDDING_MODEL: text-embedding-3-small
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       EVAL_KEY: ${SVC_KEY_EVAL}
     ports: ["127.0.0.1:${PORT_MODEL:-18007}:8000"]

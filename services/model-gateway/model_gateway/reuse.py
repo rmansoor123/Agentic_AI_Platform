@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any
 
-SIMILAR = 0.93  # a paraphrase, not merely the same topic
+SIMILAR = 0.93  # a paraphrase; with all-MiniLM-L6-v2, "accept" and "reject a dispute" already reach 0.89
 # Signs that a request is about somebody: a masked number, an ID, a long number, or "my".
 PERSONAL = re.compile(
     r"\[[A-Z_]{3,}\]|\b(mer|usr|dev|loc|org|ses|run)_\w+|\d{4,}|\b(my|mine|our|ours|me|mi|mis|nuestr[oa]s?)\b|\bCASE-",

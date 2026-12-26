@@ -20,6 +20,7 @@ from common.audit import note
 from common.auth import Claims, claims_for, require_claims
 from common.clients import KEEPALIVE, Services
 from common.config import env
+from common.embedding import MODEL, embedder
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
@@ -47,6 +48,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, services, llm, redis
     db = await TenantDB.connect(env("DATABASE_URL"))
     services = Services()
+    embedder()  # loaded once, before the first request
     llm = httpx.AsyncClient(
         base_url=env("LITELLM_URL"),
         timeout=90,
@@ -298,20 +300,16 @@ async def first_answer(
 
 
 async def vector_of(text: str, claims: Claims, version: dict[str, Any], hints: Hints) -> list[float] | None:
-    """None when it cannot be made: then the question simply goes to the model."""
-    model, started = env("EMBEDDING_MODEL"), time.monotonic()
+    """None when the embedding model is switched off: then the question simply goes to the model."""
+    model, started = MODEL, time.monotonic()
     if model in version["disabled_models"]:
         return None
-    try:
-        r = (await llm.post("/v1/embeddings", json={"model": model, "input": [text]})).raise_for_status()
-    except httpx.HTTPError:
-        return None
-    out, team = r.json(), version["definition"]["metadata"]["owner_team"]
+    [vector], read = await asyncio.to_thread(embedder().vectors, [text])
+    team = version["definition"]["metadata"]["owner_team"]
     await record_cost(
-        claims, version["agent_id"], claims.actor or "", team, hints.run_id, hints.trace_id, model, out["usage"],
-        price_of(r, "openai"), started,
+        claims, version["agent_id"], claims.actor or "", team, hints.run_id, hints.trace_id, model,
+        {"prompt_tokens": read}, 0.0, started,
     )  # fmt: skip
-    vector: list[float] = out["data"][0]["embedding"]
     return vector
 
 
@@ -354,7 +352,7 @@ async def chat(
     question = generic(messages, body.tools, body.temperature) if step.get("cache") == "generic" else None
     shelf, vector, kept = "", None, []
     if question:
-        same = json.dumps([payload | {"messages": [m for m in messages if m["role"] == "system"]}, hints.capability, hints.tier], sort_keys=True)  # fmt: skip
+        same = json.dumps([payload | {"messages": [m for m in messages if m["role"] == "system"]}, hints.capability, hints.tier, MODEL], sort_keys=True)  # fmt: skip
         shelf = f"answers:{claims.org_id}:{version['agent_id']}:{hashlib.sha256(same.encode()).hexdigest()}"
         kept = (await recall(shelf) or {}).get("entries", [])
         found, how = next((e for e in kept if e["question"] == question), None), "exact"
@@ -383,7 +381,7 @@ async def chat(
 
 
 class EmbedRequest(BaseModel):
-    input: list[str]
+    input: list[str] = Field(min_length=1, max_length=1000)
 
 
 @app.post("/v1/embeddings")
@@ -396,23 +394,14 @@ async def embeddings(
     token, agent_id, team = authorization.split(" ", 1)[1], "platform", "platform"
     if claims.actor:
         version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
-        if model_off := env("EMBEDDING_MODEL") in version["disabled_models"]:
-            log.warning("embeddings refused: model switched off (%s)", model_off)
+        if MODEL in version["disabled_models"]:
             raise PlatformError("UNAVAILABLE", "the embedding model is switched off")
         agent_id, team = version["agent_id"], version["definition"]["metadata"]["owner_team"]
     elif "platform_admin" not in claims.roles:
         raise PlatformError("FORBIDDEN", "an agent or platform_admin is required")
-    started, model = time.monotonic(), env("EMBEDDING_MODEL")
-    with span("embeddings", model, **{"gen_ai.request.model": model, "org_id": claims.org_id}):
-        try:
-            r = await llm.post(
-                "/v1/embeddings", json={"model": model, "input": [redact(t) for t in body.input]}
-            )
-        except httpx.HTTPError as exc:
-            raise PlatformError("UPSTREAM_ERROR", "embedding provider unreachable") from exc
-        if r.status_code != 200:
-            raise PlatformError("UPSTREAM_ERROR", f"embedding provider returned {r.status_code}")
-    out = r.json()
+    started = time.monotonic()
+    with span("embeddings", MODEL, **{"gen_ai.request.model": MODEL, "org_id": claims.org_id}):
+        vectors, read = await asyncio.to_thread(embedder().vectors, [redact(t) for t in body.input])
     await record_cost(
         claims,
         agent_id,
@@ -420,12 +409,12 @@ async def embeddings(
         team,
         None,
         None,
-        model,
-        out["usage"],
-        price_of(r, "openai"),
+        MODEL,
+        {"prompt_tokens": read},
+        0.0,
         started,
     )
-    return {"data": out["data"], "model": model}
+    return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)], "model": MODEL}
 
 
 @app.get("/v1/catalog/models")

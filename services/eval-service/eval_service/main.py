@@ -1257,6 +1257,8 @@ async def score_day(org: str) -> int:
     for r in rows:
         by_agent.setdefault(r["agent"], []).append(r)
     chosen = [r for rs in by_agent.values() for r in rs[: sample_size(len(rs))] if r["trace_id"] not in done]
+    if not chosen:
+        return 0
     token, gate = await token_for(org, env("EVAL_ADMIN", "usr_admin")), asyncio.Semaphore(5)
     kept = 0
 
@@ -1367,9 +1369,16 @@ async def daily(x_service_key: Annotated[str, Header()]) -> dict[str, int]:
     if not hmac.compare_digest(x_service_key.encode(), env("WORKER_KEY").encode()):
         raise PlatformError("FORBIDDEN", "only the scheduler starts this job")
     scored = grouped = 0
+    failed = []
     for org in await db.all_orgs():
-        scored += await score_day(org)
-        grouped += await group_complaints(org)
+        try:
+            scored += await score_day(org)
+            grouped += await group_complaints(org)
+        except Exception:  # one organization's trouble must not cost the others their grades
+            log.exception("daily grading failed for %s", org)
+            failed.append(org)
+    if failed:  # the scheduler tries again; what is done already is not done twice
+        raise PlatformError("UPSTREAM_ERROR", f"daily grading failed for {len(failed)} organizations")
     return {"scored": scored, "grouped": grouped}
 
 

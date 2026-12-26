@@ -37,3 +37,10 @@ def test_similar_complaints_share_a_group_and_join_an_old_one():
     known = [("evr_old", [0.0, 0.0, 1.0])]
     new = [("t1", [1.0, 0.0, 0.0]), ("t2", [0.9, 0.1, 0.0]), ("t3", [0.0, 0.1, 0.9]), ("t4", [0.0, 1.0, 0.0])]
     assert cluster(known, new) == {0: ["t1", "t2"], "evr_old": ["t3"], 3: ["t4"]}
+
+
+@pytest.mark.req("EVAL-F11")
+def test_groups_from_an_older_embedding_model_are_left_alone():
+    known = [("evr_old", [1.0, 0.0, 0.0]), ("evr_new", [1.0, 0.0])]
+    assert cluster(known, [("a", [0.9, 0.1]), ("b", [0.0, 1.0])]) == {"evr_new": ["a"], 1: ["b"]}
+    assert cluster([("evr_old", [1.0, 0.0, 0.0])], [("a", [1.0, 0.0])]) == {0: ["a"]}

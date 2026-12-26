@@ -11,7 +11,9 @@ SAMPLE, SAMPLE_MIN = (
 )  # 5% of a day's conversations; on a quiet day a few more, or the average means nothing
 MIN_RUNS = 5  # before a canary can be judged
 MAX_ERRORS = 0.10
-SAME = 0.60  # cosine similarity at which two complaints are about the same thing
+SAME = (
+    0.45  # measured for all-MiniLM-L6-v2: cosine similarity at which two complaints are about the same thing
+)
 
 
 def breach(stats: dict[str, Any], slo_latency_s: float | None) -> str | None:
@@ -56,7 +58,8 @@ def cluster(
     known: list[tuple[str, list[float]]], new: list[tuple[str, list[float]]]
 ) -> dict[str | int, list[str]]:
     """Puts each complaint with the nearest group, or starts one. A string key is a group that existed already."""
-    groups: list[tuple[str | int, list[float]]] = list(known)
+    size = len(new[0][1]) if new else 0  # a group from before a change of embedding model cannot be compared
+    groups: list[tuple[str | int, list[float]]] = [g for g in known if len(g[1]) == size]
     out: dict[str | int, list[str]] = {}
     for i, (trace, vector) in enumerate(new):
         near = max(groups, key=lambda g: cosine(g[1], vector), default=None)

@@ -8,9 +8,11 @@ from typing import Any
 
 import asyncpg
 import yaml
+from common.embedding import MODEL, as_vector, embedder
 from common.errors import PlatformError
-from common.vault import PREFIX, seal
+from common.vault import PREFIX, seal, unseal
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from telemetry.redaction import redact
 
 RIGHTS = {"S": "SELECT", "I": "INSERT", "U": "UPDATE", "D": "DELETE"}
 MERCHANT = {  # sealed columns, and how to find whose key applies (TRUST-F23)
@@ -96,6 +98,37 @@ async def seal_old_rows(conn: Any) -> None:
             print("sealed", len(rows), column)
 
 
+async def renew_vectors(conn: Any) -> None:
+    """New vectors for stored text that has none, after a change of embedding model. Text is masked as in model-gateway."""
+    chunks = await conn.fetch(
+        "SELECT ctid::text AS at, context_header || E'\\n' || text AS text FROM chunks WHERE embedding IS NULL"
+    )
+    memories = await conn.fetch(
+        "SELECT ctid::text AS at, content AS text FROM memories WHERE embedding IS NULL"
+    )
+    async with conn.transaction():
+        for table, rows in (("chunks", chunks), ("memories", memories)):
+            at, texts = [], []
+            for r in rows:
+                try:
+                    [text] = await unseal(conn, [r["text"]])
+                except PlatformError:  # the merchant's key was destroyed; the retention job deletes the row
+                    text = "deleted"
+                at.append(r["at"])
+                texts.append(redact(text))
+            vectors, _ = embedder().vectors(texts) if texts else ([], 0)
+            named = ", embedding_model=$3" if table == "chunks" else ""
+            extra = (MODEL,) if table == "chunks" else ()
+            await conn.executemany(
+                f"UPDATE {table} SET embedding=$2::text::vector{named} WHERE ctid=$1::text::tid",  # noqa: S608
+                [(a, as_vector(v), *extra) for a, v in zip(at, vectors, strict=True)],
+            )
+            if texts:
+                print("new vectors for", len(texts), table)
+    for table in ("chunks", "memories"):
+        await conn.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT has_vector")
+
+
 async def main() -> None:
     conn = await asyncpg.connect(os.environ["OWNER_DATABASE_URL"])
     await conn.execute("SELECT pg_advisory_lock(42)")
@@ -120,6 +153,7 @@ async def main() -> None:
         await saver.setup()
     await access(conn)
     await seal_old_rows(conn)
+    await renew_vectors(conn)
     await conn.close()
 
 
