@@ -1,4 +1,4 @@
-.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii release-deposit
+.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit
 COMPOSE = docker compose
 # Compose does not notice edits to mounted config files, so their hash is part of the environment.
 export CONFIG_SHA := $(shell find deploy policies -type f | sort | xargs cat | shasum | cut -c1-12)
@@ -24,11 +24,13 @@ demo-m1: up seed ## start, reset the demo data, print where to look
 demo-m2: up seed ## start, reset the demo data, print where to look
 	@echo "Device and chat:  http://localhost:18000/demo/   (steps: README.md)"
 	@echo "Traces:           http://localhost:18030  (admin@demo.example, LANGFUSE_UI_PASSWORD in .env)"
-demo-m3: up seed ## start, reset the demo data, scan every store for made-up private numbers, print where to look
-	$(MAKE) scan-pii
+demo-m3: up seed ## start, try the protections, scan every store, reset the demo data, print where to look
+	$(MAKE) scan-pii trust-demo seed
 	@echo "Device and chat:  http://localhost:18000/demo/   (steps: README.md)"
 	@echo "Risk reviewer:    http://localhost:18000/demo/review.html"
 	@echo "Traces:           http://localhost:18030  (admin@demo.example, LANGFUSE_UI_PASSWORD in .env)"
+trust-demo:      ## try to break the rules on the running stack, one line per attempt
+	PYTHONPATH=libs:. uv run --env-file .env python scripts/trust_demo.py
 scan-pii:        ## send made-up private numbers through the running stack, then look for them everywhere
 	PYTHONPATH=libs uv run --env-file .env python scripts/scan_pii.py
 release-deposit: ## play the risk team: make release-deposit CASE=CASE-XXXXXXXX

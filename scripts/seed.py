@@ -77,6 +77,12 @@ async def records() -> None:
         ORG,
         MER,
     )
+    # Reviews left over from earlier demos and evals would hide the new one. They expire; none is deleted.
+    await c.execute(
+        "UPDATE approval_requests SET deadline=now(), updated_at=now()"
+        " WHERE org_id=$1 AND type='approve' AND status='pending' AND deadline > now()",
+        ORG,
+    )
     for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
         await c.execute(
             "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups)"

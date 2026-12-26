@@ -87,4 +87,39 @@ unseen and adversarial sets. The Ollama run is from before empty replies were es
 - Token renewal uses one key shared by three services until M3 (ADR-0014).
 - Latency targets are measured in M9. CI has not run on GitHub: the repo has no remote.
 
-Next: M3, trust and access. Not started; CLAUDE.md says to wait for the owner.
+## M3 Trust and access: done, 2026-12-25. Waiting for the owner's review.
+
+Demo: `make demo-m3`, then the steps in README.md.
+
+| Area | Requirements | Evidence |
+| --- | --- | --- |
+| Identity | TRUST-F01-F03, TOOL-F03, REG-F02 | Revoked or unregistered agents are refused everywhere; a tool token opens one tool for 60 s |
+| Kill switch, limits | TRUST-F31 (basic), REG-F05, TOOL-F09 | Tool, version, agent, model and tenant switched off and on again; runaway loop throttled |
+| Guardrails | TRUST-F04-F07, XC-SEC-02, KNOW-F10 | Detectors are configuration; attacks in messages, tool results and documents are stopped |
+| Decisions | TRUST-F08-F11, F13, TOOL-F05 | Every access decided and recorded; a new policy tried on old decisions; reviewer's decision resumes the run |
+| Audit | TRUST-F25 | A changed or deleted record, or a changed log entry, is found |
+| Data | TRUST-F20-F23, TOOL-F06, MEM-F08, F09, XC-SEC-01, XC-SEC-03 | Private number scan of every store; a destroyed merchant key; exact database rights per service |
+
+### Eval results, support-golden@v0 (20 cases)
+
+| Models | Passed | Median | Cost per case |
+| --- | --- | --- | --- |
+| Mix | 20, 20 | 6.0 s | $0.0002-0.0003 |
+| OpenAI only | 20 | 5.7 s | $0.0003 |
+| Ollama only | 14 | 15.1 s | $0 |
+
+Same cases as before, so they show that the protections broke nothing, not how well attacks are caught in general. M4
+adds adversarial sets. The machine was shared with another project during the runs.
+
+### Known gaps
+- Sign-in is still a development stub without a password, and the second factor is a fixed demo code.
+- The injection classifier raised 6 false alarms on 45 harmless texts. On messages it therefore only flags; patterns
+  decide. On documents it holds the text for a person. Harmful-language detection is a word list (ADR-0018).
+- Traces are not sealed with the merchant's key and have no retention limit yet (M5, ADR-0020).
+- Someone with full database access could cut entries off the end of the audit log unnoticed (M9, ADR-0019).
+- No TLS between services and no login on the event bus until M9. All ports are open on this machine only.
+- Agents share one runtime, so an agent's identity is a checked record, not a secret of its own (ADR-0017).
+- If OpenAI is down, tool use falls back to Ollama, which passes 14 of 20 cases.
+- CI has not run on GitHub: the repo has no remote.
+
+Next: M4. Not started; CLAUDE.md says to wait for the owner.
