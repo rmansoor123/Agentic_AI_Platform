@@ -59,6 +59,13 @@ deny contains finding("hitl_known_tool", sprintf("hitl.%s", [part]), sprintf("%s
 	not t in tools
 }
 
+# Otherwise an agent that can act on its own would be approved without anyone looking at it.
+deny contains finding("tier_fits_tools", "risk.tier", sprintf("%s is tier %s, so the agent is at least L2", [t, input.tool_tiers[t]])) if {
+	some t in tools
+	input.tool_tiers[t] in {"T3", "T4"}
+	not above_low
+}
+
 high_risk if d.risk.tier in {"L3", "L4"}
 
 above_low if d.risk.tier in {"L2", "L3", "L4"}

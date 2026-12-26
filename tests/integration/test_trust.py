@@ -43,20 +43,41 @@ async def verified_admin():
 SKIP = "a throwaway agent in a test"
 
 
-async def register(name, semver="1"):
-    """A throwaway agent, so these tests never switch off the real one."""
+REVIEWERS = {"agent-security": "usr_sam", "agent-privacy": "usr_priya", "agent-risk": "usr_rosa"}
+
+
+async def propose(definition, semver="1"):
+    """A candidate that its reviewers have approved. It serves nobody yet."""
+    r = await post(REGISTRY, "/v1/agents/versions", await admin(), semver=semver, definition=definition)
+    assert r.status_code == 201, r.text
+    version = r.json()["version_id"]
+    r = await post(REGISTRY, f"/v1/versions/{version}/submit", await admin())
+    assert r.status_code == 200, r.text
+    for role in r.json()["waiting_for"]:
+        who = await user_token(REVIEWERS[role], None)
+        r = await post(REGISTRY, f"/v1/versions/{version}/reviews", who, role=role, decision="approved")
+        assert r.status_code == 201, r.text
+    return version
+
+
+async def deploy(definition, semver="1"):
+    """Approved and in service, without evals."""
+    version = await propose(definition, semver)
+    path = f"/v1/versions/{version}/traffic"
+    r = await post(REGISTRY, path, await verified_admin(), percent=100, bypass_reason=SKIP)
+    assert r.status_code == 200, r.text
+    return version
+
+
+def named(name):
     definition = yaml.safe_load(DEFINITION)
     definition["metadata"]["name"] = name
-    r = await post(
-        REGISTRY,
-        "/v1/agents/versions",
-        await verified_admin(),
-        semver=semver,
-        definition=definition,
-        bypass_reason=SKIP,
-    )
-    assert r.status_code == 201, r.text
-    return r.json()["version_id"]
+    return definition
+
+
+async def register(name, semver="1"):
+    """A throwaway agent, so these tests never switch off the real one."""
+    return await deploy(named(name), semver)
 
 
 async def acting(version):
@@ -112,7 +133,7 @@ async def test_revoking_one_identity_stops_that_version_everywhere():
     assert (await post(KNOWLEDGE, "/v1/search", old, query="E-204")).status_code == 404
     assert (await exchange(await user_token(), agent_version_id=first)).status_code == 403
     assert (await call(new, HEALTH))["outcome"] == "success"
-    await register(name, "1")  # registering it again does not bring it back
+    await propose(named(name), "1")  # registering it again does not bring it back
     assert (await call(old, HEALTH))["outcome"] == "denied"
     assert (
         await post(IDENTITY, f"/v1/agent-identities/{second}:revoke", await user_token())

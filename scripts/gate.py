@@ -98,5 +98,8 @@ if not out["complete"]:
 if out["decision"] != "pass":
     sys.exit(1)
 if a.live:
+    waiting = call("POST", f"{REGISTRY}/v1/versions/{version_id}/submit")["waiting_for"]
+    if waiting:
+        sys.exit(f"passed its evals; it can go live once these reviewers approve it: {', '.join(waiting)}")
     call("POST", f"{REGISTRY}/v1/versions/{version_id}/traffic", {"percent": 100})
     print("now in service")

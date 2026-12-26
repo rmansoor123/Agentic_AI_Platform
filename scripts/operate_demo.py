@@ -16,8 +16,8 @@ from tests.integration.test_live_quality import EVAL, experiment, job
 from tests.integration.test_models import chat
 from tests.integration.test_observability import FINOPS, agent
 from tests.integration.test_portal import PORTAL, flip
-from tests.integration.test_tools import REGISTRY, exchange, post, user_token
-from tests.integration.test_trust import DEFINITION, HEALTH, admin, verified_admin
+from tests.integration.test_tools import exchange, post, user_token
+from tests.integration.test_trust import DEFINITION, HEALTH, admin, propose, verified_admin
 
 STACK = os.environ.get("STACK", "agent-platform")
 WHY = "demo: a version that is broken on purpose"
@@ -34,8 +34,7 @@ async def bad_release() -> None:
     """A version whose budget per task was set to zero by mistake, tried on half of the new conversations."""
     definition = yaml.safe_load(DEFINITION)
     definition["models"]["budget_per_task_usd"] = 0
-    body = {"semver": f"broken-{uuid4().hex[:6]}", "definition": definition}
-    version = (await post(REGISTRY, "/v1/agents/versions", await admin(), **body)).json()["version_id"]
+    version = await propose(definition, f"broken-{uuid4().hex[:6]}")  # even reviewers can miss a mistake
     trial = {"mode": "canary", "agent_version_id": version, "percent": 50, "bypass_reason": WHY}
     r = await post(EVAL, "/v1/experiments", await verified_admin(), **trial)
     if r.status_code != 202:

@@ -10,13 +10,20 @@ from uuid import uuid4
 import httpx
 import pyarrow.parquet as pq
 import pytest
-import yaml
 
 from tests.integration.test_bakery import CHANNEL, owner, stored, talk  # noqa: F401
 from tests.integration.test_isolation import get
 from tests.integration.test_observability import FINOPS, agent
 from tests.integration.test_tools import REGISTRY, post, url, user_token
-from tests.integration.test_trust import DEFINITION, SKIP, STACK, admin, switch, verified_admin
+from tests.integration.test_trust import (
+    SKIP,
+    STACK,
+    admin,
+    named,
+    propose,
+    switch,
+    verified_admin,
+)
 
 pytestmark = pytest.mark.integration
 EVAL = url("PORT_EVAL", 18010)
@@ -29,11 +36,7 @@ async def job(base, name, key=None, **params):
 
 
 async def candidate(name, semver="2"):
-    definition = yaml.safe_load(DEFINITION)
-    definition["metadata"]["name"] = name
-    r = await post(REGISTRY, "/v1/agents/versions", await admin(), semver=semver, definition=definition)
-    assert r.status_code == 201, r.text
-    return r.json()["version_id"]
+    return await propose(named(name), semver)
 
 
 async def ran(owner, version, count, seconds, **columns):  # noqa: F811

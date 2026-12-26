@@ -6,6 +6,7 @@ import os
 import secrets
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import httpx
@@ -17,8 +18,11 @@ USERS = [
     ("usr_ada", ["platform_admin"], []),  # a second administrator: some changes need two
     ("usr_maria", ["merchant_owner"], [MER]),
     ("usr_leo", ["merchant_staff"], [MER]),
-    ("usr_rosa", ["reviewer:risk-review"], []),
+    ("usr_rosa", ["reviewer:risk-review", "reviewer:agent-risk"], []),
+    ("usr_sam", ["reviewer:agent-security"], []),
+    ("usr_priya", ["reviewer:agent-privacy"], []),
 ]
+REVIEWERS = {"agent-security": "usr_sam", "agent-privacy": "usr_priya", "agent-risk": "usr_rosa"}
 DEVICES = [
     ("dev_flex_1", "loc_main", "4.3", 0, 95),
     ("dev_flex_2", "loc_main", "4.1", 14, 82),
@@ -103,6 +107,39 @@ async def records() -> None:
     await c.close()
 
 
+async def deploy(c: httpx.AsyncClient, definition: dict[str, Any], semver: str = "0.7.0") -> str:
+    """Register, have it reviewed by the demo's reviewers, and put it in service. Repeating it changes nothing."""
+    registry, identity = os.environ["REGISTRY_URL"], os.environ["IDENTITY_URL"]
+    r = await c.post(registry + "/v1/agents/versions", json={"semver": semver, "definition": definition})
+    version = r.raise_for_status().json()["version_id"]
+    name = definition["metadata"]["name"]
+    known = (await c.get(f"{registry}/v1/agents/{name}/versions")).raise_for_status().json()
+    if any(v["version_id"] == version and v["live_at"] for v in known):
+        return version
+    waiting = (
+        (await c.post(f"{registry}/v1/versions/{version}/submit")).raise_for_status().json()["waiting_for"]
+    )
+    for role in waiting:
+        who = {"org_id": ORG, "user_id": REVIEWERS[role]}
+        token = (await c.post(identity + "/v1/dev/token", json=who)).raise_for_status().json()["access_token"]
+        r = await c.post(
+            f"{registry}/v1/versions/{version}/reviews",
+            json={
+                "role": role,
+                "decision": "approved_with_conditions",
+                "conditions": "Seed data of a demo stack: approved by the seed script, not by a person.",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        r.raise_for_status()
+    reason = "Seed data of a demo stack: there is no earlier version to compare with."
+    r = await c.post(
+        f"{registry}/v1/versions/{version}/traffic", json={"percent": 100, "bypass_reason": reason}
+    )
+    r.raise_for_status()
+    return version
+
+
 async def pack() -> None:
     async with httpx.AsyncClient(timeout=60) as c:
         r = await c.post(
@@ -112,7 +149,6 @@ async def pack() -> None:
         r = await c.post(os.environ["IDENTITY_URL"] + "/v1/dev/step-up", json={"code": "000000"})
         c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
         registry = os.environ["REGISTRY_URL"]
-        reason = "Seed data of a demo stack: there is no earlier version to compare with."
         classes = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())["tools"]
         for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
             props = tool.pop("properties")
@@ -180,15 +216,7 @@ async def pack() -> None:
             (await c.post(os.environ["EVAL_URL"] + "/v1/datasets", json=body)).raise_for_status()
         ours = Path("services/eval-service/agents").glob("*.yaml")
         for path in [*ours, *Path("packs/merchant/agents").glob("*.yaml")]:
-            r = await c.post(
-                registry + "/v1/agents/versions",
-                json={
-                    "semver": "0.7.0",
-                    "bypass_reason": reason,
-                    "definition": yaml.safe_load(path.read_text()),
-                },
-            )
-            print(path.stem, r.raise_for_status().json())
+            print(path.stem, await deploy(c, yaml.safe_load(path.read_text())))
         # Same agent with one provider throughout, for `make eval` comparisons.
         base = yaml.safe_load(Path("packs/merchant/agents/merchant-support.yaml").read_text())
         for suffix, tier in (("ollama", "small"), ("openai", "mid")):
@@ -200,11 +228,7 @@ async def pack() -> None:
                 "metadata": base["metadata"] | {"name": f"merchant-support-{suffix}"},
                 "models": models,
             }
-            r = await c.post(
-                registry + "/v1/agents/versions",
-                json={"semver": "0.7.0", "bypass_reason": reason, "definition": variant},
-            )
-            r.raise_for_status()
+            await deploy(c, variant)
 
 
 async def main() -> None:

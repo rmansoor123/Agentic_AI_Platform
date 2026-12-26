@@ -18,7 +18,9 @@ from common.ids import new_id
 from common.service import create_app
 from common.tenancy import ForeignKeyViolation, TenantDB, UniqueViolation
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from registry_service import reviews
 
 log = logging.getLogger("registry-service")
 db: TenantDB
@@ -127,7 +129,7 @@ async def tools(claims: Admin) -> list[dict[str, Any]]:
             " t.updated_at, coalesce(u.agents, '{}') AS used_by FROM tools t LEFT JOIN ("
             "   SELECT g.org_id, g.tool_name, array_agg(DISTINCT a.name ORDER BY a.name) AS agents FROM tool_grants g"
             "   JOIN agent_versions v USING (org_id, version_id) JOIN agents a USING (org_id, agent_id)"
-            "   WHERE v.stage='live' OR v.canary_percent>0 GROUP BY 1, 2"
+            "   WHERE g.revoked_at IS NULL AND (v.stage='live' OR v.canary_percent>0) GROUP BY 1, 2"
             " ) u ON (u.org_id, u.tool_name) = (t.org_id, t.name) ORDER BY t.name"
         )
     return [dict(r) | {k: json.loads(r[k]) for k in ("input_schema", "field_classes")} for r in rows]
@@ -179,6 +181,8 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
             meta.cost_center,
             tier,
         )
+        if await conn.fetchval("SELECT status FROM agents WHERE agent_id=$1", agent_id) == "retired":
+            raise PlatformError("POLICY_DENIED", "this agent is retired: a new agent needs a new name")
         old = await conn.fetchrow(
             "SELECT version_id, definition FROM agent_versions WHERE agent_id=$1 AND semver=$2",
             agent_id,
@@ -190,20 +194,16 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
             return {"agent_id": agent_id, "version_id": old["version_id"]}
         version_id = new_id("ver")
         await conn.execute(
-            "INSERT INTO agent_versions (org_id, version_id, agent_id, semver, definition, status, stage, live_at)"
-            " VALUES ($1,$2,$3,$4,$5,'active', CASE WHEN $6 THEN 'live' ELSE 'candidate' END, CASE WHEN $6 THEN now() END)",
+            "INSERT INTO agent_versions (org_id, version_id, agent_id, semver, definition, status, stage, live_at, created_by)"
+            " VALUES ($1,$2,$3,$4,$5,'active', CASE WHEN $6 THEN 'live' ELSE 'candidate' END, CASE WHEN $6 THEN now() END, $7)",
             claims.org_id,
             version_id,
             agent_id,
             body.semver,
             json.dumps(body.definition),
             body.bypass_reason is not None,
+            claims.sub,
         )
-        if body.bypass_reason:
-            await conn.execute(ADOPT, version_id)
-            await note(
-                conn, claims, "evals.bypassed", {"version_id": version_id, "reason": body.bypass_reason}
-            )
         try:
             for tool, constraints in wanted.items():
                 await conn.execute(
@@ -215,7 +215,247 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
                 )
         except ForeignKeyViolation as exc:
             raise PlatformError("INVALID_REQUEST", f"unregistered tool {tool}") from exc
+        if body.bypass_reason:
+            await must_be_reviewed(conn, version_id)  # a reason can replace evals, never reviews
+            await conn.execute(ADOPT, version_id)
+            await serve_status(conn, agent_id)
+            await note(
+                conn, claims, "evals.bypassed", {"version_id": version_id, "reason": body.bypass_reason}
+            )
     return {"agent_id": agent_id, "version_id": version_id}
+
+
+# ---- Reviews and status (DEV-F11, REG-F03, TRUST-F27, ADR-0028) ----
+
+LATEST_SCORE = "SELECT decision FROM scorecards WHERE version_id=$1 ORDER BY created_at DESC LIMIT 1"
+
+
+async def review_state(conn: Any, version_id: str) -> tuple[str, list[dict[str, Any]]]:
+    """The tier that decides who reviews this version, and every decision so far."""
+    v = await conn.fetchrow(
+        "SELECT v.definition->'risk'->>'tier' AS declared, a.risk_tier, ARRAY(SELECT t.risk_tier FROM tool_grants g"
+        " JOIN tools t ON (t.org_id, t.name) = (g.org_id, g.tool_name) WHERE g.version_id=v.version_id) AS tools"
+        " FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE v.version_id=$1",
+        version_id,
+    )
+    if v is None:
+        raise PlatformError("NOT_FOUND", "no such version")
+    if not {v["declared"], v["risk_tier"]} <= set(reviews.TIERS):
+        raise PlatformError("INVALID_REQUEST", "the definition has no known risk tier")
+    rows = await conn.fetch(
+        "SELECT reviewer_role, reviewer, decision, conditions, reason, created_at FROM agent_reviews"
+        " WHERE version_id=$1 ORDER BY created_at",
+        version_id,
+    )
+    return reviews.review_tier(v["declared"], v["risk_tier"], v["tools"]), [dict(r) for r in rows]
+
+
+async def must_be_reviewed(conn: Any, version_id: str) -> None:
+    tier, decisions = await review_state(conn, version_id)
+    if waiting := reviews.missing(tier, decisions):
+        raise PlatformError("POLICY_DENIED", f"tier {tier} still needs approval by: {', '.join(waiting)}")
+
+
+async def serve_status(conn: Any, agent_id: str) -> None:
+    """The first customers turn a draft into a pilot. Production is a decision of its own."""
+    change = "UPDATE agents SET status='pilot', updated_at=now() WHERE agent_id=$1 AND status='draft'"
+    await conn.execute(change, agent_id)
+
+
+@app.post("/v1/versions/{version_id}/submit")
+async def submit(version_id: str, claims: Admin) -> dict[str, Any]:
+    """Ask for the reviews this version needs. Tiers L0 and L1 are approved at once, and that is recorded too."""
+    async with db.tx(claims.org_id) as conn:
+        first = await conn.fetchval(
+            "UPDATE agent_versions v SET submitted_at=now(), updated_at=now() FROM agents a WHERE v.version_id=$1"
+            " AND v.submitted_at IS NULL AND (a.org_id, a.agent_id) = (v.org_id, v.agent_id) AND a.status<>'retired' RETURNING 1",
+            version_id,
+        )
+        tier, decisions = await review_state(conn, version_id)
+        waiting = reviews.missing(tier, decisions)
+        if first and not reviews.NEEDED[tier]:
+            await conn.execute(
+                "INSERT INTO agent_reviews (org_id, review_id, version_id, reviewer_role, reviewer, decision, reason)"
+                " VALUES ($1,$2,$3,$4,$4,'approved',$5)",
+                claims.org_id,
+                new_id("rev"),
+                version_id,
+                reviews.AUTOMATIC,
+                f"tier {tier} needs no reviewer",
+            )
+        if first:
+            await note(
+                conn, claims, "version.submitted", {"version_id": version_id, "tier": tier, "needs": waiting}
+            )
+    return {"version_id": version_id, "tier": tier, "waiting_for": waiting}
+
+
+def reviewer(claims: Caller) -> Claims:
+    if claims.actor or not (review_roles(claims) or "platform_admin" in claims.roles):
+        raise PlatformError("FORBIDDEN", "an agent reviewer role is required")
+    return claims
+
+
+def review_roles(claims: Claims) -> set[str]:
+    return {r.removeprefix("reviewer:") for r in claims.roles if r.startswith("reviewer:agent-")}
+
+
+Reviewer = Annotated[Claims, Depends(reviewer)]
+
+
+class Review(BaseModel):
+    role: Literal["agent-security", "agent-privacy", "agent-risk"]
+    decision: Literal["approved", "approved_with_conditions", "rejected"]
+    conditions: str | None = Field(default=None, min_length=5, max_length=1000)
+    reason: str | None = Field(default=None, min_length=5, max_length=1000)
+
+    @model_validator(mode="after")
+    def explained(self) -> "Review":
+        if self.decision == "approved_with_conditions" and not self.conditions:
+            raise ValueError("write down the conditions")
+        if self.decision == "rejected" and not self.reason:
+            raise ValueError("a rejection needs a reason")
+        return self
+
+
+@app.post("/v1/versions/{version_id}/reviews", status_code=201)
+async def review(version_id: str, body: Review, claims: Reviewer) -> dict[str, Any]:
+    """One person, one role, and never the person who made the version. Decisions are added, never changed."""
+    if body.role not in review_roles(claims):
+        raise PlatformError("FORBIDDEN", f"you do not review for {body.role}")
+    async with db.tx(claims.org_id) as conn:
+        v = await conn.fetchrow(
+            "SELECT created_by, submitted_at FROM agent_versions WHERE version_id=$1 FOR UPDATE", version_id
+        )
+        if v is None or v["submitted_at"] is None:
+            raise PlatformError("NOT_FOUND", "no such version is waiting for review")
+        if v["created_by"] == claims.sub:
+            raise PlatformError("FORBIDDEN", "somebody else has to review your version")
+        tier, decisions = await review_state(conn, version_id)
+        if body.role not in reviews.NEEDED[tier]:
+            raise PlatformError("INVALID_REQUEST", f"tier {tier} needs no review by {body.role}")
+        if any(d["reviewer"] == claims.sub and d["reviewer_role"] != body.role for d in decisions):
+            raise PlatformError(
+                "FORBIDDEN", "you already reviewed it in another role: a second person is needed"
+            )
+        await conn.execute(
+            "INSERT INTO agent_reviews (org_id, review_id, version_id, reviewer_role, reviewer, decision, conditions, reason)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            claims.org_id,
+            new_id("rev"),
+            version_id,
+            body.role,
+            claims.sub,
+            body.decision,
+            body.conditions,
+            body.reason,
+        )
+        waiting = reviews.missing(*await review_state(conn, version_id))
+    await announce(claims, f"review.{body.decision}", version_id)
+    return {"version_id": version_id, "tier": tier, "waiting_for": waiting}
+
+
+@app.get("/v1/reviews/pending")
+async def pending(claims: Reviewer) -> list[dict[str, Any]]:
+    """Versions that wait for the caller's roles (an administrator sees all), with what is needed to decide."""
+    mine, out = review_roles(claims), []
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT v.version_id, v.semver, v.definition, v.created_by, v.submitted_at, a.name, a.status,"
+            " (SELECT l.definition FROM agent_versions l WHERE (l.org_id, l.agent_id) = (v.org_id, v.agent_id) AND l.stage='live'"
+            "   ORDER BY l.live_at DESC LIMIT 1) AS in_service"
+            " FROM agent_versions v JOIN agents a USING (org_id, agent_id)"
+            " WHERE v.submitted_at IS NOT NULL AND v.live_at IS NULL AND a.status<>'retired' ORDER BY v.submitted_at LIMIT 100"
+        )
+        for r in rows:
+            tier, decisions = await review_state(conn, r["version_id"])
+            waiting = reviews.missing(tier, decisions)
+            if not waiting or not ("platform_admin" in claims.roles or mine & set(waiting)):
+                continue
+            tools = await conn.fetch(
+                "SELECT t.name, t.risk_tier FROM tool_grants g JOIN tools t ON (t.org_id, t.name) = (g.org_id, g.tool_name)"
+                " WHERE g.version_id=$1 ORDER BY t.name",
+                r["version_id"],
+            )
+            definition = json.loads(r["definition"])
+            before = json.loads(r["in_service"]) if r["in_service"] else None
+            out.append(
+                {k: r[k] for k in ("version_id", "name", "semver", "status", "created_by", "submitted_at")}
+                | {
+                    "tier": tier,
+                    "waiting_for": waiting,
+                    "decisions": decisions,
+                    "scorecard": await conn.fetchval(LATEST_SCORE, r["version_id"]),
+                    "card": reviews.card(definition, [dict(t) for t in tools]),
+                    "first_version": before is None,
+                    "changes": reviews.changes(before, definition),
+                }
+            )
+    return out
+
+
+class NewStatus(BaseModel):
+    status: Literal["pilot", "production", "retired"]
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@app.post("/v1/agents/{name}/status")
+async def set_status(name: str, body: NewStatus, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    """draft, pilot, production, retired. Forward only, and each step has its condition (REG-F03)."""
+    if body.status == "retired" and not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", "retiring is final: confirm your identity again")
+    async with db.tx(claims.org_id) as conn:
+        a = await conn.fetchrow("SELECT agent_id, status FROM agents WHERE name=$1 FOR UPDATE", name)
+        if a is None:
+            raise PlatformError("NOT_FOUND", "no such agent")
+        repeated = a["status"] == body.status == "retired"  # finishes a retirement that was interrupted
+        if not repeated and body.status not in reviews.MOVES[a["status"]]:
+            raise PlatformError(
+                "IDEMPOTENCY_CONFLICT", f"an agent cannot go from {a['status']} to {body.status}"
+            )
+        every = [
+            r["version_id"]
+            for r in await conn.fetch(
+                "SELECT version_id FROM agent_versions WHERE agent_id=$1 ORDER BY live_at DESC NULLS LAST, created_at DESC",
+                a["agent_id"],
+            )
+        ]
+        if body.status != "retired":
+            live = await conn.fetchval(
+                "SELECT version_id FROM agent_versions WHERE agent_id=$1 AND stage='live' ORDER BY live_at DESC LIMIT 1",
+                a["agent_id"],
+            )
+            if live is None:
+                raise PlatformError("POLICY_DENIED", "no version of this agent is in service yet")
+            await must_be_reviewed(conn, live)
+            if await conn.fetchval(LATEST_SCORE, live) != "pass":
+                raise PlatformError("POLICY_DENIED", "the version in service has not passed its evals")
+        if not repeated:
+            await conn.execute(
+                "UPDATE agents SET status=$2, updated_at=now() WHERE agent_id=$1", a["agent_id"], body.status
+            )
+            detail = {"agent": name, "from": a["status"], "to": body.status, "reason": body.reason}
+            await note(conn, claims, "agent.status", detail)
+        if body.status == "retired":
+            await conn.execute(
+                "UPDATE agent_versions SET canary_percent=0, updated_at=now() WHERE agent_id=$1 AND canary_percent>0",
+                a["agent_id"],
+            )
+            gone = await conn.fetch(
+                "UPDATE tool_grants SET revoked_at=now(), updated_at=now() WHERE version_id=ANY($1) AND revoked_at IS NULL"
+                " RETURNING version_id, tool_name",
+                every,
+            )
+            if gone:
+                detail = {"agent": name, "grants": [f"{g['version_id']} {g['tool_name']}" for g in gone]}
+                await note(conn, claims, "grants.revoked", detail)
+    if body.status == "retired":
+        # The agent already stopped with the change above. This also ends its identities, for good.
+        token = authorization.split(" ", 1)[1]
+        for version_id in every:
+            await services.call("POST", "IDENTITY", f"/v1/agent-identities/{version_id}:revoke", token)
+    await announce(claims, f"status.{body.status}", name)
+    return {"name": name, "status": body.status, "versions": len(every)}
 
 
 class Traffic(BaseModel):
@@ -238,8 +478,13 @@ async def traffic(version_id: str, body: Traffic, claims: Admin) -> dict[str, An
         )
         if agent_id is None:
             raise PlatformError("NOT_FOUND", "no such usable version")
-        latest = "SELECT decision FROM scorecards WHERE version_id=$1 ORDER BY created_at DESC LIMIT 1"
-        if body.percent and not body.bypass_reason and await conn.fetchval(latest, version_id) != "pass":
+        if body.percent:
+            await must_be_reviewed(conn, version_id)
+        if (
+            body.percent
+            and not body.bypass_reason
+            and await conn.fetchval(LATEST_SCORE, version_id) != "pass"
+        ):
             raise PlatformError("POLICY_DENIED", "this version has not passed its evals")
         await conn.execute(
             "UPDATE agent_versions SET canary_percent=0, updated_at=now() WHERE agent_id=$1 AND canary_percent>0",
@@ -254,6 +499,8 @@ async def traffic(version_id: str, body: Traffic, claims: Admin) -> dict[str, An
         elif body.percent:
             change = "UPDATE agent_versions SET canary_percent=$2, updated_at=now() WHERE version_id=$1"
             await conn.execute(change, version_id, body.percent)
+        if body.percent:
+            await serve_status(conn, agent_id)
         detail = {
             "version_id": version_id,
             "percent": body.percent,
@@ -389,7 +636,7 @@ async def switch_targets(claims: Admin) -> dict[str, list[dict[str, str]]]:
 
 
 # Usable versions only. When the newest is switched off, the one before it takes over.
-USABLE = """v.status='active' AND i.status='active' AND NOT EXISTS (
+USABLE = """v.status='active' AND i.status='active' AND a.status<>'retired' AND NOT EXISTS (
   SELECT 1 FROM kill_switches k WHERE k.reversed_at IS NULL AND (k.level, k.target) IN
     (('version', v.version_id), ('agent', a.name), ('tenant', v.org_id)))"""
 
@@ -430,7 +677,7 @@ async def version(
         grants = await conn.fetch(
             "SELECT t.name, t.server_url, t.description, t.input_schema, t.output_fields, t.field_classes, t.risk_tier, g.constraints"
             " FROM tool_grants g JOIN tools t ON (t.org_id, t.name) = (g.org_id, g.tool_name)"
-            " WHERE g.version_id=$1 ORDER BY t.name",
+            " WHERE g.version_id=$1 AND g.revoked_at IS NULL ORDER BY t.name",
             version_id,
         )
         off = await conn.fetch("SELECT level, target FROM kill_switches WHERE reversed_at IS NULL")

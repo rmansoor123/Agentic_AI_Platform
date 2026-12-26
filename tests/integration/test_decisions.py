@@ -14,7 +14,6 @@ from tests.integration.test_tools import (
     APPROVAL,
     IDENTITY,
     PUSH,
-    REGISTRY,
     agent_token,
     call,
     confirmed_push,
@@ -22,7 +21,7 @@ from tests.integration.test_tools import (
     url,
     user_token,
 )
-from tests.integration.test_trust import HEALTH, SKIP, acting, admin, verified_admin
+from tests.integration.test_trust import HEALTH, acting, admin, deploy
 from tests.integration.test_waits import ask_about_deposit, ended, held, restart, texts  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -121,15 +120,7 @@ async def test_step_up_is_needed_where_the_definition_asks(owner):  # noqa: F811
     definition = yaml.safe_load(DEFINITION)
     definition["metadata"]["name"] = f"t-{uuid4().hex[:8]}"
     definition["hitl"]["step_up"] = [PUSH]
-    r = await post(
-        REGISTRY,
-        "/v1/agents/versions",
-        await verified_admin(),
-        semver="1",
-        definition=definition,
-        bypass_reason=SKIP,
-    )
-    token, maria = await acting(r.json()["version_id"]), await user_token()
+    token, maria = await acting(await deploy(definition)), await user_token()
     ask = await call(token, PUSH, {"device_id": "dev_flex_2"}, idempotency_key=uuid4().hex)
     path = f"/v1/requests/{ask['request_id']}:decide"
     r = await post(APPROVAL, path, maria, decision="approved")

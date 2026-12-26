@@ -207,7 +207,7 @@ async def exchange(
         async with db.tx(claims.org_id) as conn:
             granted = await conn.fetchval(
                 "SELECT 1 FROM tool_grants g JOIN agent_identities i USING (org_id, version_id)"
-                " WHERE g.version_id=$1 AND g.tool_name=$2 AND i.status='active'",
+                " WHERE g.version_id=$1 AND g.tool_name=$2 AND g.revoked_at IS NULL AND i.status='active'",
                 claims.actor,
                 body.tool,
             )

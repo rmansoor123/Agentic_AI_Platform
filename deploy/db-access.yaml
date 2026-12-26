@@ -8,7 +8,8 @@ registry:
   agent_versions: SIU
   agent_identities: S
   tools: SIU
-  tool_grants: SI
+  tool_grants: SIU
+  agent_reviews: SI
   kill_switches: SIU
   model_catalog: S
   scorecards: SI

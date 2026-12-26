@@ -3,7 +3,7 @@
 from ulid import ULID
 
 PREFIXES = frozenset(
-    "agt ver tool trc org req ses run usr mer snp apr pdc gev evr cas idn grt key act call aud msg mem ntf ksw inc exp".split()
+    "agt ver tool trc org req ses run usr mer snp apr pdc gev evr rev cas idn grt key act call aud msg mem ntf ksw inc exp".split()
 )
 
 

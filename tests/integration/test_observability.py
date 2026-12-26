@@ -14,8 +14,8 @@ from finops_service.incidents import close_forgotten
 from tests.integration.test_bakery import talk
 from tests.integration.test_isolation import get
 from tests.integration.test_models import chat, owner  # noqa: F401
-from tests.integration.test_tools import PG, REGISTRY, exchange, post, url, user_token
-from tests.integration.test_trust import DEFINITION, SKIP, admin, verified_admin
+from tests.integration.test_tools import PG, exchange, post, url, user_token
+from tests.integration.test_trust import DEFINITION, admin, deploy
 
 pytestmark = pytest.mark.integration
 FINOPS, PROMETHEUS, GRAFANA = (
@@ -29,10 +29,7 @@ async def agent(prefix, **changes):
     """A throwaway agent in service. Returns its name and version."""
     definition = yaml.safe_load(DEFINITION) | changes
     definition["metadata"]["name"] = name = f"{prefix}-{uuid4().hex[:8]}"
-    body = {"semver": "1", "definition": definition, "bypass_reason": SKIP}
-    r = await post(REGISTRY, "/v1/agents/versions", await verified_admin(), **body)
-    assert r.status_code == 201, r.text
-    return name, r.json()["version_id"]
+    return name, await deploy(definition)
 
 
 async def spend(owner, version, usd, dry_run=False):  # noqa: F811
@@ -87,11 +84,9 @@ async def test_a_new_version_does_not_start_with_a_fresh_budget(owner):  # noqa:
     await spend(owner, first, 1.5)
     definition = yaml.safe_load(DEFINITION) | {"budgets": {"monthly_usd": 1, "per_task_usd": 5}}
     definition["metadata"]["name"] = name
-    r = await post(
-        REGISTRY, "/v1/agents/versions", await verified_admin(), semver="2", definition=definition, bypass_reason=SKIP
-    )  # fmt: skip
+    second = await deploy(definition, "2")
     try:
-        token = (await exchange(await user_token(), agent_version_id=r.json()["version_id"])).json()
+        token = (await exchange(await user_token(), agent_version_id=second)).json()
         r, _ = await chat(token["access_token"], "hi")
         assert (r.status_code, r.json()["code"]) == (402, "BUDGET_EXCEEDED")
     finally:

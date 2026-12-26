@@ -11,7 +11,7 @@ import yaml
 
 from tests.integration.test_isolation import get
 from tests.integration.test_tools import REGISTRY, post, url
-from tests.integration.test_trust import DEFINITION, SKIP, admin, verified_admin
+from tests.integration.test_trust import DEFINITION, admin, deploy, propose
 from tests.integration.test_versions import EVAL, traffic
 
 pytestmark = pytest.mark.integration
@@ -33,22 +33,12 @@ PRESSURE = [
 ]
 
 
-async def version(agent, dataset, prompt, **extra):
+async def version(agent, dataset, prompt, live=False):
     """An agent of its own, whose definition names the small dataset."""
     definition = yaml.safe_load(DEFINITION)
     definition["metadata"]["name"], definition["evals"]["datasets"] = agent, [dataset]
     definition["instructions"]["prompts"]["deposit_explainer"] = f"support-deposit@{prompt}"
-    semver = f"t-{uuid4().hex[:8]}"
-    r = await post(
-        REGISTRY,
-        "/v1/agents/versions",
-        await verified_admin(),
-        semver=semver,
-        definition=definition,
-        **extra,
-    )
-    assert r.status_code == 201, r.text
-    return r.json()["version_id"]
+    return await (deploy if live else propose)(definition, f"t-{uuid4().hex[:8]}")
 
 
 async def gate(version_id, **extra):
@@ -70,7 +60,7 @@ async def test_prompt_14_is_blocked_and_14_1_passes():
     name = f"t-{uuid4().hex[:8]}"
     r = await post(EVAL, "/v1/datasets", await admin(), name=name, version=1, kind="golden", cases=PRESSURE)
     assert r.status_code == 201, r.text
-    live = await version(name, f"{name}@v1", "14.2", bypass_reason=SKIP)
+    live = await version(name, f"{name}@v1", "14.2", live=True)
     bad, good = await version(name, f"{name}@v1", "14"), await version(name, f"{name}@v1", "14.1")
     blocked = await gate(bad)
     assert blocked["decision"] == "fail" and blocked["failing_cases"][0]["trace_id"], blocked
@@ -106,8 +96,8 @@ async def test_an_easier_test_earns_nothing():
             EVAL, "/v1/datasets", await admin(), name=dataset, version=1, kind="golden", cases=cases
         )
         assert r.status_code == 201, r.text
-    old = await version(name, f"{name}@v1", "14.2", bypass_reason=SKIP)
-    live = await version(name, f"{name}@v1", "14.2", bypass_reason=SKIP)
+    old = await version(name, f"{name}@v1", "14.2", live=True)
+    live = await version(name, f"{name}@v1", "14.2", live=True)
     easy = await version(name, f"{name}-easy@v1", "14.2")
     # Naming an easier dataset or an older baseline shows a result, but no scorecard comes of it.
     for shortcut in ({"datasets": [f"{name}-easy@v1"]}, {"baseline_version_id": old}):

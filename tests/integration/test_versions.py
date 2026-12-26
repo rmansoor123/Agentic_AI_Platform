@@ -8,13 +8,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-import yaml
 
 from tests.integration.test_bakery import CHANNEL, owner, talk  # noqa: F401
 from tests.integration.test_decisions import QUEUE, rosa
 from tests.integration.test_isolation import get
 from tests.integration.test_tools import APPROVAL, IDENTITY, REGISTRY, exchange, post, url, user_token
-from tests.integration.test_trust import DEFINITION, STACK, admin, register, verified_admin
+from tests.integration.test_trust import STACK, admin, named, propose, register, verified_admin
 from tests.integration.test_waits import ended  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -22,11 +21,7 @@ EVAL = url("PORT_EVAL", 18010)
 
 
 async def candidate(name, semver="2"):
-    definition = yaml.safe_load(DEFINITION)
-    definition["metadata"]["name"] = name
-    r = await post(REGISTRY, "/v1/agents/versions", await admin(), semver=semver, definition=definition)
-    assert r.status_code == 201, r.text
-    return r.json()["version_id"]
+    return await propose(named(name), semver)
 
 
 async def attach(version, decision, key=None):

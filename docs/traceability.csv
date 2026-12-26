@@ -98,7 +98,7 @@ TRUST-F23,P1,"M3, M9",tested,tests/integration/test_zz_data.py::test_destroying_
 TRUST-F24,P1,M5,tested,tests/integration/test_live_quality.py::test_what_is_past_its_date_is_deleted_and_the_rest_stays tests/integration/test_live_quality.py::test_the_nightly_jobs_are_scheduled_in_temporal
 TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_deleting_a_record_is_detected tests/integration/test_decisions.py::test_one_trace_shows_the_whole_story
 TRUST-F26,P0,M5,tested,tests/integration/test_portal.py::test_an_interaction_is_reconstructed_in_order_with_its_versions
-TRUST-F27,P0,M6,not-started,
+TRUST-F27,P0,M6,tested,tests/integration/test_reviews.py::test_an_l3_agent_reaches_nobody_until_security_and_privacy_approve tests/integration/test_reviews.py::test_a_lower_tier_on_paper_does_not_skip_the_review tests/unit/test_reviews.py::test_nobody_escapes_review_by_declaring_a_low_tier
 TRUST-F28,P1,M7,not-started,
 TRUST-F29,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/unit/test_guardrails.py::test_planted_contact_details_reach_nobody tests/unit/test_guardrails.py::test_no_article_of_ours_is_mistaken_for_a_planted_one tests/unit/test_scoring.py::test_only_a_named_correction_is_forgiven
 TRUST-F30,P1,M5,tested,tests/integration/test_observability.py::test_an_injection_campaign_raises_an_alert
@@ -129,7 +129,7 @@ OBS-F08,P2,M5,tested,tests/integration/test_live_quality.py::test_the_daily_expo
 OBS-N01,P2,M9,not-started,
 REG-F01,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
 REG-F02,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere tests/integration/test_trust.py::test_unregistered_agents_are_refused
-REG-F03,P0,M6,not-started,
+REG-F03,P0,M6,tested,tests/integration/test_reviews.py::test_status_moves_forward_only_and_production_must_be_earned tests/integration/test_reviews.py::test_a_retired_agent_is_gone_for_good_and_the_audit_shows_it
 REG-F04,P1,M5,tested,tests/integration/test_portfolio_routing.py::test_the_portfolio_shows_value_cost_goals_and_exports tests/integration/test_portfolio_routing.py::test_the_portfolio_counts_returning_users_and_stays_quick_with_many_runs tests/unit/test_reuse_portfolio.py::test_the_recommendation_follows_from_the_numbers
 REG-F05,P0,M3,tested,tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops
 REG-F06,P1,M5,tested,tests/integration/test_portfolio_routing.py::test_the_portfolio_shows_value_cost_goals_and_exports
@@ -150,13 +150,13 @@ DEV-F01,P0,M6,tested,tests/integration/test_definitions.py::test_the_agent_in_se
 DEV-F02,P0,M6,tested,tests/integration/test_definitions.py::test_unsafe_combinations_are_refused
 DEV-F03,P0,M6,not-started,
 DEV-F04,P1,M6,not-started,
-DEV-F05,P1,M6,not-started,
+DEV-F05,P1,M6,tested,tests/integration/test_reviews.py::test_a_retired_agent_is_gone_for_good_and_the_audit_shows_it
 DEV-F06,P0,M6,tested,tests/integration/test_definitions.py::test_the_command_line_names_file_and_line
 DEV-F07,P0,"M6 (2), M7 (all)",not-started,
 DEV-F08,P0,M6,not-started,
 DEV-F09,P0,M7,not-started,
 DEV-F10,P1,M6,not-started,
-DEV-F11,P0,M6,not-started,
+DEV-F11,P0,M6,tested,tests/integration/test_reviews.py::test_an_l3_agent_reaches_nobody_until_security_and_privacy_approve tests/integration/test_reviews.py::test_an_l1_agent_is_approved_at_once_and_that_is_recorded tests/integration/test_reviews.py::test_the_reviewer_sees_the_card_and_the_changes tests/integration/test_reviews.py::test_the_maker_of_a_version_cannot_review_it tests/unit/test_reviews.py::test_each_tier_has_its_reviewers tests/unit/test_reviews.py::test_the_last_word_of_each_role_counts tests/unit/test_reviews.py::test_a_reviewer_sees_exactly_what_changed
 DEV-F12,P2,M10,not-started,
 DEV-F13,P1,M9,not-started,
 INFRA-F01,P0,M0,tested,tests/integration/test_m0.py::test_stack_is_healthy

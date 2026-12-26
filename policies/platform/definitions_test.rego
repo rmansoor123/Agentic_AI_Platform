@@ -50,8 +50,12 @@ test_profile_from_l2 if {
 	broken([
 		{"op": "remove", "path": "/risk/guardrail_profile"},
 		{"op": "replace", "path": "/risk/tier", "value": "L1"},
+		{"op": "remove", "path": "/tools/1"},
+		{"op": "remove", "path": "/hitl"},
 	]) == set()
 }
+
+test_t3_tool_needs_l2 if broken([{"op": "replace", "path": "/risk/tier", "value": "L1"}]) == {"tier_fits_tools"}
 
 test_datasets if {
 	broken([{"op": "replace", "path": "/evals/datasets", "value": ["x-golden@v1"]}]) == {"adversarial_dataset"}
