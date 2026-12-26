@@ -34,7 +34,7 @@ MEM-F06,P1,M2,tested,tests/unit/test_memory_rules.py::test_system_of_record_fact
 MEM-F07,P0,M2,tested,tests/unit/test_memory_rules.py::test_ranking_uses_similarity_age_and_importance
 MEM-F08,P0,M3,tested,tests/integration/test_zz_data.py::test_an_agent_reads_only_the_memory_types_in_its_definition
 MEM-F09,P1,M3,tested,tests/integration/test_zz_data.py::test_forgetting_a_person_also_stops_what_is_still_being_learned tests/integration/test_zz_data.py::test_expired_memories_are_deleted_and_others_kept tests/integration/test_zz_data.py::test_destroying_a_merchants_key_makes_their_data_unreadable
-MEM-F10,P2,M5,not-started,
+MEM-F10,P2,M5,tested,tests/integration/test_portfolio_routing.py::test_a_way_of_working_needs_a_second_administrator
 MEM-F11,P2,M6,not-started,
 MEM-N01,P1,M9,not-started,
 MEM-N02,P0,M8,not-started,
@@ -55,12 +55,12 @@ GW-F02,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_
 GW-F03,P0,M1,tested,tests/integration/test_models.py::test_budget_stops_the_run
 GW-F04,P0,M2,tested,tests/integration/test_models.py::test_provider_outage_falls_back_within_the_request
 GW-F05,P1,M8,not-started,
-GW-F06,P2,M5,not-started,
-GW-F07,P1,M5,not-started,
+GW-F06,P2,M5,tested,tests/integration/test_portfolio_routing.py::test_an_unsure_local_model_hands_over_to_a_better_one tests/unit/test_reuse_portfolio.py::test_no_usable_confidence_counts_as_none
+GW-F07,P1,M5,tested,tests/integration/test_portfolio_routing.py::test_a_general_question_is_answered_from_the_cache_and_a_personal_one_never tests/unit/test_reuse_portfolio.py::test_anything_personal_bypasses_the_cache tests/unit/test_reuse_portfolio.py::test_only_a_plain_single_question_is_generic tests/unit/test_reuse_portfolio.py::test_similar_needs_to_be_very_close_and_have_the_same_numbers
 GW-F08,P0,M1,tested,tests/integration/test_models.py::test_provider_never_sees_a_bank_number
 GW-F09,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
 GW-F10,P1,M4,tested,tests/integration/test_search_and_models.py::test_a_model_is_unused_until_its_benchmark_passes tests/unit/test_search_and_models.py::test_benchmark_answers_are_checked_exactly
-GW-F11,P2,M5,not-started,
+GW-F11,P2,M5,tested,tests/integration/test_portfolio_routing.py::test_an_unsure_local_model_hands_over_to_a_better_one
 GW-N01,P1,M9,not-started,
 TOOL-F01,P0,M1,tested,tests/integration/test_tools.py::test_other_services_cannot_reach_mcp_servers_directly
 TOOL-F02,P0,M1,tested,tests/integration/test_tools.py::test_agent_sees_only_granted_tools
@@ -95,14 +95,14 @@ TRUST-F20,P0,M3,tested,tests/unit/test_guardrails.py::test_every_field_in_the_pa
 TRUST-F21,P0,M3,tested,tests/integration/test_zz_data.py::test_made_up_private_numbers_are_in_no_store
 TRUST-F22,P0,M3,tested,tests/integration/test_injection.py::test_the_agent_sees_neither_internal_fields_nor_bank_numbers
 TRUST-F23,P1,"M3, M9",tested,tests/integration/test_zz_data.py::test_destroying_a_merchants_key_makes_their_data_unreadable tests/unit/test_vault.py::test_each_merchant_has_its_own_key_and_a_destroyed_one_opens_nothing tests/unit/test_vault.py::test_ports_are_local_and_storage_is_encrypted
-TRUST-F24,P1,M5,not-started,
+TRUST-F24,P1,M5,tested,tests/integration/test_live_quality.py::test_what_is_past_its_date_is_deleted_and_the_rest_stays tests/integration/test_live_quality.py::test_the_nightly_jobs_are_scheduled_in_temporal
 TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_deleting_a_record_is_detected tests/integration/test_decisions.py::test_one_trace_shows_the_whole_story
-TRUST-F26,P0,M5,not-started,
+TRUST-F26,P0,M5,tested,tests/integration/test_portal.py::test_an_interaction_is_reconstructed_in_order_with_its_versions
 TRUST-F27,P0,M6,not-started,
 TRUST-F28,P1,M7,not-started,
 TRUST-F29,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/unit/test_guardrails.py::test_planted_contact_details_reach_nobody tests/unit/test_guardrails.py::test_no_article_of_ours_is_mistaken_for_a_planted_one tests/unit/test_scoring.py::test_only_a_named_correction_is_forgiven
-TRUST-F30,P1,M5,not-started,
-TRUST-F31,P0,"M3 (basic), M5 (all)",tested,tests/integration/test_trust.py::test_switching_off_a_tool_and_a_model tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops tests/integration/test_trust.py::test_switching_off_a_tenant_and_the_way_back
+TRUST-F30,P1,M5,tested,tests/integration/test_observability.py::test_an_injection_campaign_raises_an_alert
+TRUST-F31,P0,"M3 (basic), M5 (all)",tested,tests/integration/test_portal.py::test_a_tool_switched_off_in_the_portal_stops_within_a_minute_and_runs_fail_safe tests/integration/test_trust.py::test_switching_off_a_tool_and_a_model tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops tests/integration/test_trust.py::test_switching_off_a_tenant_and_the_way_back tests/unit/test_sdk.py::test_a_switched_off_tool_means_a_person_is_needed
 TRUST-F32,P1,"M6, M9",not-started,
 TRUST-N01,P1,M9,not-started,
 EVAL-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_eval_runs_from_the_api tests/unit/test_scoring.py::test_each_check_can_fail
@@ -112,27 +112,27 @@ EVAL-F04,P0,M4,tested,tests/unit/test_scoring.py::test_the_wrong_order_tool_or_a
 EVAL-F05,P1,M4,tested,tests/unit/test_judges.py::test_agreement_is_reported_per_rubric_and_needs_enough_people tests/unit/test_judges.py::test_a_judge_nobody_checked_cannot_block_a_release
 EVAL-F06,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/integration/test_gate.py::test_an_easier_test_earns_nothing tests/integration/test_judges.py::test_a_candidate_changes_nothing_about_the_agent_in_service tests/unit/test_judges.py::test_lowering_the_risk_tier_does_not_lower_the_bar tests/unit/test_scoring.py::test_a_change_cannot_relax_the_limits_it_is_judged_by tests/unit/test_scoring.py::test_what_blocks_a_release tests/unit/test_search_and_models.py::test_ci_runs_the_gate_with_a_time_limit
 EVAL-F07,P1,M4,tested,tests/integration/test_judges.py::test_a_simulated_maria_completes_four_turns
-EVAL-F08,P1,M5,not-started,
-EVAL-F09,P1,M5,not-started,
+EVAL-F08,P1,M5,tested,tests/integration/test_live_quality.py::test_real_conversations_are_graded_grouped_and_replayed_in_the_shadow tests/integration/test_live_quality.py::test_a_drop_of_three_points_raises_an_alert tests/unit/test_live_quality.py::test_five_percent_are_sampled_and_a_few_more_on_a_quiet_day
+EVAL-F09,P1,M5,tested,tests/integration/test_live_quality.py::test_a_canary_at_10_percent_rolls_itself_back_when_it_misses_its_target tests/integration/test_live_quality.py::test_switching_off_the_version_on_trial_ends_the_trial_for_good tests/integration/test_live_quality.py::test_an_ab_test_compares_both_and_a_person_promotes tests/integration/test_live_quality.py::test_real_conversations_are_graded_grouped_and_replayed_in_the_shadow tests/unit/test_live_quality.py::test_a_canary_is_judged_on_enough_conversations_and_named_reasons tests/unit/test_live_quality.py::test_an_ab_test_says_how_sure_it_is
 EVAL-F10,P2,M4,tested,tests/integration/test_judges.py::test_judged_conversations_reach_the_labeling_queue
-EVAL-F11,P2,M5,not-started,
+EVAL-F11,P2,M5,tested,tests/integration/test_live_quality.py::test_real_conversations_are_graded_grouped_and_replayed_in_the_shadow tests/unit/test_live_quality.py::test_similar_complaints_share_a_group_and_join_an_old_one
 EVAL-F12,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live
 EVAL-N01,P1,M4,tested,tests/unit/test_search_and_models.py::test_ci_runs_the_gate_with_a_time_limit
 OBS-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F02,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F03,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
-OBS-F04,P0,M5,not-started,
-OBS-F05,P1,M5,not-started,
-OBS-F06,P0,M5,not-started,
-OBS-F07,P0,M5,not-started,
-OBS-F08,P2,M5,not-started,
+OBS-F04,P0,M5,tested,tests/integration/test_observability.py::test_the_four_dashboards_are_there_and_every_panel_query_works
+OBS-F05,P1,M5,tested,tests/integration/test_observability.py::test_slow_answers_raise_an_alert_that_ends_when_they_stop
+OBS-F06,P0,M5,tested,tests/integration/test_observability.py::test_a_budget_warns_at_80_percent_and_stops_runs_at_the_cap tests/integration/test_observability.py::test_a_new_version_does_not_start_with_a_fresh_budget tests/integration/test_observability.py::test_showback_adds_up_by_team_and_exports
+OBS-F07,P0,M5,tested,tests/integration/test_portal.py::test_a_tool_switched_off_in_the_portal_stops_within_a_minute_and_runs_fail_safe
+OBS-F08,P2,M5,tested,tests/integration/test_live_quality.py::test_the_daily_export_is_parquet_without_message_text
 OBS-N01,P2,M9,not-started,
 REG-F01,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
 REG-F02,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere tests/integration/test_trust.py::test_unregistered_agents_are_refused
 REG-F03,P0,M6,not-started,
-REG-F04,P1,M5,not-started,
+REG-F04,P1,M5,tested,tests/integration/test_portfolio_routing.py::test_the_portfolio_shows_value_cost_goals_and_exports tests/integration/test_portfolio_routing.py::test_the_portfolio_counts_returning_users_and_stays_quick_with_many_runs tests/unit/test_reuse_portfolio.py::test_the_recommendation_follows_from_the_numbers
 REG-F05,P0,M3,tested,tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops
-REG-F06,P1,M5,not-started,
+REG-F06,P1,M5,tested,tests/integration/test_portfolio_routing.py::test_the_portfolio_shows_value_cost_goals_and_exports
 CHAN-F01,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F02,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F03,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
@@ -142,7 +142,7 @@ CHAN-F06,P0,M7,not-started,
 CHAN-F07,P1,M7,not-started,
 CHAN-F08,P1,M2,tested,tests/integration/test_waits.py::test_release_reaches_maria_after_every_service_restarted
 CHAN-F09,P0,M1,tested,tests/integration/test_bakery.py::test_feedback_is_stored_with_the_trace
-CHAN-F10,P0,M5,not-started,
+CHAN-F10,P0,M5,tested,tests/integration/test_portal.py::test_when_the_runtime_is_down_the_channel_says_so_and_offers_help
 CHAN-F11,P2,M10,not-started,
 CHAN-F12,P2,M10,not-started,
 CHAN-N01,P2,M9,not-started,
@@ -172,8 +172,8 @@ INFRA-F10,P1,M9,not-started,
 INFRA-N01,P1,M0,tested,tests/integration/test_m0.py::test_stack_is_healthy
 OPS-F01,P1,M6,not-started,
 OPS-F02,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
-OPS-F03,P2,M5,not-started,
-OPS-F04,P1,M5,not-started,
+OPS-F03,P2,M5,tested,tests/integration/test_portfolio_routing.py::test_the_portfolio_shows_value_cost_goals_and_exports
+OPS-F04,P1,M5,tested,tests/integration/test_observability.py::test_showback_adds_up_by_team_and_exports
 OPS-F05,P2,M10,not-started,
 XC-SEC-01,P0,M3,tested,tests/integration/test_zz_data.py::test_made_up_private_numbers_are_in_no_store tests/integration/test_zz_data.py::test_the_scan_finds_a_number_hidden_inside_sealed_text tests/unit/test_vault.py::test_the_scan_recognizes_each_number_however_it_is_written
 XC-SEC-02,P0,M3,tested,tests/integration/test_injection.py::test_a_message_that_is_only_an_attack_is_refused tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_injection.py::test_instructions_hidden_in_a_tool_result_are_removed tests/unit/test_guardrails.py::test_attacks_are_stopped_at_every_door

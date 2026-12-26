@@ -7,7 +7,7 @@ from uuid import uuid4
 import asyncpg
 import pytest
 import yaml
-from common.vault import seal
+from common.vault import SEALED, seal
 
 from scripts.migrate import RIGHTS, matrix
 from scripts.scan_pii import SSN, database, leaks, plant, scan
@@ -56,13 +56,22 @@ async def test_a_stolen_login_opens_only_its_own_tables():
     for service, sql in (
         ("guardrail", "SELECT 1 FROM messages"),
         ("mcp", "SELECT 1 FROM users"),
-        ("eval", "SELECT 1 FROM tenant_keys"),
+        ("eval", "SELECT 1 FROM users"),
+        ("finops", "SELECT 1 FROM tenant_keys"),
         ("policy", "DELETE FROM policy_decisions"),
         ("channel", "SELECT * FROM purge_expired()"),
         ("memory", "SELECT 1 FROM checkpoints.checkpoints"),
     ):
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await try_(service, sql)
+    # Services that grade or audit conversations may read messages and wrapped keys. Without TENANT_KEK, which is not in
+    # the database, a stolen login of theirs still sees only sealed text.
+    for service in ("eval", "audit"):
+        seen = await try_(
+            service,
+            "SELECT content FROM messages m JOIN runs r USING (org_id, trace_id) WHERE r.user_id='usr_maria'",
+        )
+        assert seen and all(SEALED.fullmatch(r["content"]) for r in seen)
 
 
 @pytest.mark.req("MEM-F08")

@@ -215,9 +215,11 @@ async def traffic(version_id: str, body: Traffic, claims: Admin) -> dict[str, An
         raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to skip the evals")
     async with db.tx(claims.org_id) as conn:
         agent_id = await conn.fetchval(
+            # Taking a version out must work even while it, its agent or everything is switched off.
             "SELECT v.agent_id FROM agent_versions v JOIN agents a USING (org_id, agent_id)"  # noqa: S608
-            f" JOIN agent_identities i USING (org_id, version_id) WHERE v.version_id=$1 AND {USABLE} FOR UPDATE OF a",
+            f" JOIN agent_identities i USING (org_id, version_id) WHERE v.version_id=$1 AND ($2 = 0 OR {USABLE}) FOR UPDATE OF a",
             version_id,
+            body.percent,
         )
         if agent_id is None:
             raise PlatformError("NOT_FOUND", "no such usable version")

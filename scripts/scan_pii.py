@@ -139,6 +139,11 @@ def logs() -> str:
     return "\n".join(o.stdout + o.stderr for o in map(read, names))
 
 
+async def metrics() -> str:
+    async with httpx.AsyncClient() as c:
+        return (await c.get(f"http://127.0.0.1:{os.environ.get('PORT_FINOPS', '18014')}/metrics")).text
+
+
 def datasets() -> str:
     return "\n".join(p.read_text() for p in Path("packs").glob("*/evals/*.*"))
 
@@ -188,6 +193,7 @@ async def scan(planted: dict[str, str]) -> list[str]:
         "trace uploads (minio)": (lambda: asyncio.to_thread(minio), marker),
         "redis": (lambda: asyncio.to_thread(shell, "agent-runtime", ["python", "-c", REDIS_DUMP]), trace_id),
         "events (kafka)": (lambda: asyncio.to_thread(kafka), trace_id),
+        "metrics (prometheus)": (metrics, "platform_agent_runs"),
         "logs": (lambda: asyncio.to_thread(logs), None),
         "eval datasets": (lambda: asyncio.to_thread(datasets), None),
     }

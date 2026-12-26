@@ -6,7 +6,7 @@ Status: accepted, 2026-12-25
 
 - Conversations, answers, summaries, model briefings, memories, feedback and text messages are sealed with AES-256-GCM
   before they are stored, with a key per merchant. The keys are stored encrypted with `TENANT_KEK`, which only the
-  four services that handle this text receive. Keys are never cached, so destroying one works on the next request.
+  services that handle this text receive. Keys are never cached, so destroying one works on the next request.
 - `POST /v1/tenant-keys:destroy` (identity-service; administrator who just confirmed their identity) destroys a
   merchant's key. Embeddings and paused-run state are not sealed with that key, so they are deleted within 30 seconds.
 - Each service has its own database login. `deploy/db-access.yaml` and each pack's `db-access.yaml` list exactly what it
@@ -24,3 +24,9 @@ Status: accepted, 2026-12-25
 - The database files themselves rely on disk encryption by the host. TLS between services and for outside callers comes
   with Kubernetes (M9); until then every port is open on this machine only.
 - `TENANT_KEK` is an environment variable. A key management service replaces it in M9.
+
+## Update, 2026-12-25 (M5)
+
+eval-service grades real conversations every day and audit-service shows one whole conversation, so both now receive
+`TENANT_KEK` and may read messages and the encrypted keys. A stolen database login of either still sees only sealed text,
+which a test checks. Someone who takes over the running service itself could read conversations, as with the services before.

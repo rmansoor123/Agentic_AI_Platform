@@ -36,7 +36,10 @@ function card(a){const s=el('section'),[word,cls]=ADVICE[a.recommendation];
   s.append(el('p',`Team ${a.team}, owner ${a.owner}, risk ${a.risk_tier}`,'soft'));return s}
 async function show(){const m=$('month').value;$('state').textContent='Loading…';
   try{const[rows,teams]=await Promise.all([load('portfolio?month='+m),load('showback?month='+m)]);
-    $('state').textContent=rows.length+' agents in service';$('agents').replaceChildren(...rows.map(card));
+    const busy=rows.filter(a=>a.conversations),idle=rows.filter(a=>!a.conversations);
+    $('state').textContent=rows.length+(rows.length===1?' agent':' agents')+' in service, '+busy.length+' with conversations this month';
+    $('agents').replaceChildren(...busy.map(card));
+    if(idle.length){const s=el('section');s.append(el('h2','No conversations this month'),el('p',idle.map(a=>a.agent).join(', '),'soft'));$('agents').append(s)}
     $('teams').replaceChildren(teams.length?table(['Team','Agent','Model calls','Live','Evals','Total'],teams.map(t=>[t.team,t.agent,t.model_calls.toLocaleString(),usd(t.live_usd,4),usd(t.evals_usd,4),usd(t.total_usd,4)]),[2,3,4,5]):el('p','No model calls this month.','soft'))}
   catch(e){$('state').textContent=e.message}}
 const file=form=>async()=>{const m=$('month').value;try{save(`portfolio-${m}.${form}`,await(await api(`portfolio?month=${m}&format=${form}`)).blob())}catch(e){$('state').textContent=e.message}};

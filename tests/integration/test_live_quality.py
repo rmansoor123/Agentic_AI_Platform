@@ -16,7 +16,7 @@ from tests.integration.test_bakery import CHANNEL, owner, stored, talk  # noqa: 
 from tests.integration.test_isolation import get
 from tests.integration.test_observability import FINOPS, agent
 from tests.integration.test_tools import REGISTRY, post, url, user_token
-from tests.integration.test_trust import DEFINITION, SKIP, STACK, admin, verified_admin
+from tests.integration.test_trust import DEFINITION, SKIP, STACK, admin, switch, verified_admin
 
 pytestmark = pytest.mark.integration
 EVAL = url("PORT_EVAL", 18010)
@@ -76,6 +76,11 @@ async def test_a_canary_at_10_percent_rolls_itself_back_when_it_misses_its_targe
         await ran(owner, second, 5, 2)  # healthy: it stays
         await asyncio.sleep(12)
         assert (await share(name))["canary"]
+        # Switching the agent off and on again must not leave the trial running with nobody watching it.
+        assert (await switch("agent", name, True)).status_code == 200
+        await asyncio.sleep(12)
+        assert (await switch("agent", name, False)).status_code == 200
+        assert (await experiment(r.json()["experiment_id"]))["status"] == "running"
         await ran(owner, second, 6, 20)  # now slower than the 8 s target
         async with asyncio.timeout(40):
             while (x := await experiment(r.json()["experiment_id"]))["status"] == "running":
@@ -89,6 +94,22 @@ async def test_a_canary_at_10_percent_rolls_itself_back_when_it_misses_its_targe
         assert await owner.fetchval(logged, x["experiment_id"]) == 2
     finally:
         await owner.execute("DELETE FROM runs WHERE version_id=$1", second)
+
+
+@pytest.mark.req("EVAL-F09")
+async def test_switching_off_the_version_on_trial_ends_the_trial_for_good():
+    name, _ = await agent("cut")
+    second = await candidate(name)
+    body = {"mode": "canary", "agent_version_id": second, "percent": 10, "bypass_reason": SKIP}
+    r = await post(EVAL, "/v1/experiments", await verified_admin(), **body)
+    assert (await switch("version", second, True)).status_code == 200
+    try:
+        async with asyncio.timeout(40):
+            while (await experiment(r.json()["experiment_id"]))["status"] == "running":
+                await asyncio.sleep(1)
+    finally:
+        assert (await switch("version", second, False)).status_code == 200
+    assert (await share(name))["canary"] is None  # usable again, but nobody is sent to it
 
 
 @pytest.mark.req("EVAL-F09")

@@ -1,4 +1,4 @@
-.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit gate redteam retrieval onboard gate-stack gate-ci gate-retrieval gate-down demo-m4
+.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit gate redteam retrieval onboard gate-stack gate-ci gate-retrieval gate-down demo-m4 demo-m5 operate-demo dashboards
 COMPOSE = docker compose
 # Compose does not notice edits to mounted config files, so their hash is part of the environment.
 export CONFIG_SHA := $(shell find deploy policies -type f | sort | xargs cat | shasum | cut -c1-12)
@@ -53,6 +53,15 @@ demo-m4: up seed ## start, simulate Maria, attack the agent, show prompt 14 bloc
 	@echo "Agent versions:   http://localhost:18000/demo/agent.html   (scorecards appear after a full \`make gate\`)"
 	@echo "Red-team report:  reports/redteam/<version>/report.html"
 	@echo "Device and chat:  http://localhost:18000/demo/   (steps: README.md)"
+demo-m5: up seed ## start, cause five kinds of trouble, reset the demo data, print where to look
+	$(MAKE) operate-demo seed
+	@echo "Portal:           http://localhost:18000/demo/portfolio.html   (steps: README.md)"
+	@echo "Dashboards:       http://localhost:18016  (admin, GRAFANA_PASSWORD in .env)"
+	@echo "Device and chat:  http://localhost:18000/demo/"
+operate-demo:    ## a bad release, a spent budget, a switched-off tool and an outage on the running stack
+	PYTHONPATH=libs:. uv run --env-file .env python scripts/operate_demo.py
+dashboards:      ## write the Grafana dashboards again after editing scripts/dashboards.py
+	uv run python scripts/dashboards.py
 trust-demo:      ## try to break the rules on the running stack, one line per attempt
 	PYTHONPATH=libs:. uv run --env-file .env python scripts/trust_demo.py
 scan-pii:        ## send made-up private numbers through the running stack, then look for them everywhere

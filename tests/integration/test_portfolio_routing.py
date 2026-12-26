@@ -1,5 +1,6 @@
 """Portfolio, reports, cached answers, cascade routing and two-person approval, on the running stack (M5)."""
 
+import time
 from uuid import uuid4
 
 import httpx
@@ -16,6 +17,9 @@ from tests.integration.test_tools import agent_token, exchange, post, user_token
 from tests.integration.test_trust import DEFINITION, admin
 
 pytestmark = pytest.mark.integration
+
+# Six random digits would look like an account number, which the privacy filter rightly refuses.
+LETTERS = str.maketrans("0123456789", "ghijklmnop")
 
 
 async def acting(version):
@@ -100,9 +104,34 @@ async def test_the_portfolio_shows_value_cost_goals_and_exports(owner):  # noqa:
             await owner.execute(f"DELETE FROM {table_} WHERE version_id=$1", version)
 
 
+@pytest.mark.req("REG-F04")
+async def test_the_portfolio_counts_returning_users_and_stays_quick_with_many_runs(owner):  # noqa: F811
+    name, version = await agent("many")
+    add = (
+        "INSERT INTO runs (org_id, run_id, session_id, user_id, version_id, trace_id, envelope, status, outcome, created_at, answered_at)"
+        " SELECT 'org_demo', 'run_' || gen_random_uuid(), $2 || n, $3 || n, $1, 'trc_' || gen_random_uuid(), '{}', 'done', $4,"
+        " now() - make_interval(secs => $5), now() FROM generate_series(1, $6::int) n"
+    )
+    try:
+        await owner.execute(add, version, "first", "u", "resolved", 60.0, 3000)
+        await owner.execute(
+            add, version, "first", "u", "resolved", 50.0, 100
+        )  # the same conversation goes on
+        await owner.execute(add, version, "second", "u", "escalated", 30.0, 300)  # 300 people come back
+        started = time.monotonic()
+        rows = (await get(CHANNEL, PORTAL + "portfolio", await admin())).json()
+        assert time.monotonic() - started < 3
+        mine = next(r for r in rows if r["agent"] == name)
+        assert mine["conversations"] == 3400
+        # Users 1-100 have two solved turns each before they return, users 101-300 one.
+        assert mine["repeat_contact_7d"] == round(400 / 3100, 3)
+    finally:
+        await owner.execute("DELETE FROM runs WHERE version_id=$1", version)
+
+
 @pytest.mark.req("MEM-F10")
 async def test_a_way_of_working_needs_a_second_administrator(clean):  # noqa: F811
-    text = f"Offer to restart the reader before anything else {uuid4().hex[:6]}"
+    text = f"Offer to restart the reader before anything else {uuid4().hex[:6].translate(LETTERS)}"
     name, version = await agent(
         "ways", memory=yaml.safe_load(DEFINITION)["memory"] | {"types": ["procedural"]}
     )

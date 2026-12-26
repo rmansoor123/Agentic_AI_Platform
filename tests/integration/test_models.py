@@ -66,7 +66,7 @@ async def test_budget_stops_the_run(owner):
     token, run = await agent_token(), f"run_{uuid4().hex}"
     await owner.execute(
         "INSERT INTO cost_records (org_id,record_id,agent_id,version_id,team,run_id,model,tokens_in,tokens_out,cost_usd,latency_ms)"
-        " SELECT v.org_id, $1, v.agent_id, v.version_id, 't', $1, 'm', 1, 1, 0.25, 1 FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support'",
+        " SELECT v.org_id, $1, v.agent_id, v.version_id, 't', $1, 'm', 1, 1, 0.25, 1 FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support' AND v.stage='live'",
         run,
     )
     r, _ = await chat(token, "hi", run_id=run)
@@ -84,7 +84,7 @@ async def test_only_agents_with_a_matching_policy_get_a_model():
 async def test_context_uses_pinned_prompt_branch_tools_and_is_logged(owner):
     token, trace = await agent_token(), f"trc_{uuid4().hex}"
     version = await owner.fetchval(
-        "SELECT v.version_id FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support'"
+        "SELECT v.version_id FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support' AND v.stage='live'"
     )
     body = {
         "org_id": "org_demo",

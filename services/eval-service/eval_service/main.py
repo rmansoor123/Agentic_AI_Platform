@@ -1012,8 +1012,14 @@ async def close_experiment(org: str, x: Any, status: str, reason: str | None) ->
 async def check_experiment(org: str, x: Any) -> None:
     token = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
     agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
-    canary = next((a["canary"] for a in agents if a["name"] == x["agent"]), None)
-    if not canary or canary["version_id"] != x["version_id"]:
+    found = next((a for a in agents if a["name"] == x["agent"]), None)
+    if found is None:
+        return  # the whole agent is switched off for now; the trial goes on when it is back
+    canary = found["canary"]
+    if canary is None:
+        # Ended by hand, or this version was switched off. Clear its share, or it would return unwatched later.
+        await set_traffic(org, x["version_id"], 0)
+    if canary is None or canary["version_id"] != x["version_id"]:
         await close_experiment(org, x, "stopped", "its share of conversations was changed by hand")
         return
     version = await version_of(org, x["version_id"])

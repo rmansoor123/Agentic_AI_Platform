@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from common.audit import note
 from common.auth import Claims, claims_for, require_claims
-from common.clients import Services
+from common.clients import KEEPALIVE, Services
 from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
@@ -50,6 +50,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     llm = httpx.AsyncClient(
         base_url=env("LITELLM_URL"),
         timeout=90,
+        limits=KEEPALIVE,
         headers={"Authorization": f"Bearer {env('LITELLM_MASTER_KEY')}"},
     )
     redis = Redis.from_url(env("REDIS_URL"), socket_timeout=2, socket_connect_timeout=2)

@@ -9,10 +9,14 @@ from common.auth import Claims
 from common.config import env
 from common.errors import STATUS, PlatformError
 
+# uvicorn closes a connection after 5 idle seconds. Ours must give up earlier, or a request now and then goes out on a
+# connection that is just being closed and fails.
+KEEPALIVE = httpx.Limits(keepalive_expiry=3)
+
 
 class Services:
     def __init__(self, timeout_s: float = 10) -> None:
-        self._http = httpx.AsyncClient(timeout=timeout_s)
+        self._http = httpx.AsyncClient(timeout=timeout_s, limits=KEEPALIVE)
 
     async def close(self) -> None:
         await self._http.aclose()

@@ -20,16 +20,19 @@ FACTS = f"""
 WITH mine AS (
   SELECT r.*, v.agent_id FROM runs r JOIN agent_versions v USING (org_id, version_id)
   WHERE NOT r.dry_run AND r.outcome IS NOT NULL AND {MONTH}
-), again AS (  -- the same person coming back about anything within a week of a solved case
-  SELECT m.run_id FROM mine m WHERE m.outcome='resolved' AND EXISTS (
-    SELECT 1 FROM runs n JOIN agent_versions w USING (org_id, version_id) WHERE w.agent_id=m.agent_id AND NOT n.dry_run
-      AND n.user_id=m.user_id AND n.subtenant_id IS NOT DISTINCT FROM m.subtenant_id AND n.session_id<>m.session_id
-      AND n.created_at > m.created_at AND n.created_at < m.created_at + interval '7 days')
+), later AS (  -- one sorted pass, not a join of runs with runs: under row-level security the planner expects a single row
+  SELECT r.run_id, r.session_id, min(r.session_id) OVER week AS lowest, max(r.session_id) OVER week AS highest
+  FROM runs r JOIN agent_versions v USING (org_id, version_id)
+  WHERE NOT r.dry_run AND r.created_at >= $1::date AND r.created_at < $1::date + interval '1 month 7 days'
+  WINDOW week AS (PARTITION BY v.agent_id, r.user_id, r.subtenant_id ORDER BY r.created_at
+    RANGE BETWEEN CURRENT ROW AND interval '7 days' FOLLOWING)
+), again AS (  -- the same person coming back about anything within a week
+  SELECT run_id FROM later WHERE lowest <> session_id OR highest <> session_id
 ), counted AS (
   SELECT m.agent_id, count(*) AS conversations, count(*) FILTER (WHERE m.outcome='resolved') AS resolved,
     count(*) FILTER (WHERE m.outcome='escalated') AS escalated,
     count(*) FILTER (WHERE m.status='failed' OR m.error <> 'tool_switched_off') AS failed,
-    count(a.run_id) AS came_back,
+    count(a.run_id) FILTER (WHERE m.outcome='resolved') AS came_back,
     percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM m.answered_at - m.created_at)) AS p95_s
   FROM mine m LEFT JOIN again a USING (run_id) GROUP BY 1
 ), thumbs AS (
@@ -85,6 +88,9 @@ def recommend(row: dict[str, Any]) -> tuple[str, str]:
 
 
 async def portfolio(conn: Any, month: date) -> list[dict[str, Any]]:
+    # Under row-level security the planner expects one row per table and picks nested loops, which take minutes here.
+    # Ruling them out inflates the estimated cost, which would also switch on compilation, slower than the query itself.
+    await conn.execute("SET LOCAL enable_nestloop = off; SET LOCAL jit = off")
     out = []
     for r in await conn.fetch(FACTS, month):
         definition, n = json.loads(r["definition"]), r["conversations"]

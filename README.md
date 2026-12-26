@@ -15,6 +15,7 @@ Needs Docker (18 GB), uv, Ollama with `qwen2.5:7b`, and `OPENAI_API_KEY` in `.en
 | `make trust-demo` | Only the attempts to break the rules, one line each; run `make seed` afterwards |
 | `make scan-pii` | Only the search for made-up private numbers |
 | `make release-deposit CASE=...` | Release a held deposit without opening the reviewer's page |
+| `make demo-m5` | Start, then cause a bad release, a spent budget, a switched-off tool and an outage, and show what happens |
 | `make eval` | 20 bakery cases against the running stack |
 | `make ci scan-image` | Every check; uses its own disposable stack |
 | `make down` | Stop, keeping data |
@@ -36,5 +37,12 @@ Needs Docker (18 GB), uv, Ollama with `qwen2.5:7b`, and `OPENAI_API_KEY` in `.en
    not passed `make gate` cannot take customers.
 10. To label answers for the judges, open the annotation queue `judge-calibration` in Langfuse. A rubric can block a
     release only after 50 human labels agree with the judge.
+11. Open http://localhost:18000/demo/switch.html, switch off `merchant-devices.get_device_health`, and ask about the
+    reader: Maria gets a person. Switch it back on. Then switch off the agent itself: she gets a help article and a number.
+12. Open http://localhost:18000/demo/audit.html, pick a conversation and read what happened, step by step, with the version
+    of every part. Download the evidence pack.
+13. Open http://localhost:18000/demo/quality.html for alerts, trials and complaints, and
+    http://localhost:18000/demo/portfolio.html for value against cost.
+14. Open http://localhost:18016 (admin, password `GRAFANA_PASSWORD` in `.env`) for the four dashboards.
 
 `make seed` resets Maria's shop, including what the agent remembers about it.
