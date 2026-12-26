@@ -9,7 +9,7 @@ ORCH-F07,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 ORCH-F08,P0,M1,tested,tests/unit/test_sdk.py::test_failures_are_retried_twice_then_escalated tests/unit/test_sdk.py::test_a_short_context_outage_does_not_end_the_run
 ORCH-F09,P0,M7,not-started,
 ORCH-F10,P1,M7,not-started,
-ORCH-F11,P0,M4,not-started,
+ORCH-F11,P0,M4,tested,tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live tests/integration/test_versions.py::test_a_canary_gets_its_share_and_each_run_has_one_version tests/integration/test_versions.py::test_an_answer_reaches_the_version_that_asked
 ORCH-F12,P1,M1,tested,tests/integration/test_bakery.py::test_vague_message_gets_a_question
 ORCH-N01,P1,M9,not-started,
 ORCH-N02,P1,M9,not-started,
@@ -72,7 +72,7 @@ TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict
 TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repeated_failures_only
 TOOL-F09,P1,M3,tested,tests/integration/test_trust.py::test_a_runaway_loop_is_throttled
 TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
-TOOL-F11,P0,M4,not-started,
+TOOL-F11,P0,M4,tested,tests/integration/test_versions.py::test_evals_never_touch_live_systems tests/integration/test_versions.py::test_each_core_system_refuses_the_others_tokens tests/integration/test_versions.py::test_only_eval_service_can_make_sandbox_people_and_live_users_cannot_pick_a_version
 TOOL-F12,P1,M6,not-started,
 TOOL-F13,P1,M6,not-started,
 TOOL-F14,P1,M7,not-started,
@@ -116,7 +116,7 @@ EVAL-F08,P1,M5,not-started,
 EVAL-F09,P1,M5,not-started,
 EVAL-F10,P2,M4,not-started,
 EVAL-F11,P2,M5,not-started,
-EVAL-F12,P0,M4,not-started,
+EVAL-F12,P0,M4,tested,tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live
 EVAL-N01,P1,M4,not-started,
 OBS-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F02,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii

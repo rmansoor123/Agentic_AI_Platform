@@ -107,7 +107,10 @@ async def pack() -> None:
             os.environ["IDENTITY_URL"] + "/v1/dev/token", json={"org_id": ORG, "user_id": "usr_admin"}
         )
         c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
+        r = await c.post(os.environ["IDENTITY_URL"] + "/v1/dev/step-up", json={"code": "000000"})
+        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
         registry = os.environ["REGISTRY_URL"]
+        reason = "Seed data of a demo stack: there is no earlier version to compare with."
         classes = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())["tools"]
         for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
             props = tool.pop("properties")
@@ -165,7 +168,11 @@ async def pack() -> None:
         for path in Path("packs/merchant/agents").glob("*.yaml"):
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.6.2", "definition": yaml.safe_load(path.read_text())},
+                json={
+                    "semver": "0.6.2",
+                    "bypass_reason": reason,
+                    "definition": yaml.safe_load(path.read_text()),
+                },
             )
             print(path.stem, r.raise_for_status().json())
         # Same agent with one provider throughout, for `make eval` comparisons.
@@ -180,7 +187,8 @@ async def pack() -> None:
                 "models": models,
             }
             r = await c.post(
-                registry + "/v1/agents/versions", json={"semver": "0.6.2", "definition": variant}
+                registry + "/v1/agents/versions",
+                json={"semver": "0.6.2", "bypass_reason": reason, "definition": variant},
             )
             r.raise_for_status()
 

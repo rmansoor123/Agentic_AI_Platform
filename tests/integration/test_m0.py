@@ -32,17 +32,22 @@ async def owner():
 
 @pytest.mark.req("XC-TEN-01")
 async def test_database_itself_isolates_tenants(owner):
-    app = await asyncpg.connect(f"postgresql://svc_mock:{os.environ['DB_PW_MOCK']}@{PG}")
+    app = await asyncpg.connect(f"postgresql://svc_identity:{os.environ['DB_PW_IDENTITY']}@{PG}")
+    core = await asyncpg.connect(f"postgresql://svc_mock:{os.environ['DB_PW_MOCK']}@{PG}")
     with pytest.raises(asyncpg.PostgresError, match="app.org_id"):
         await app.fetch("SELECT * FROM users")
     async with app.transaction():
         await app.execute("SELECT set_config('app.org_id', 'org_t1', true)")
         assert [r["user_id"] for r in await app.fetch("SELECT user_id FROM users")] == ["usr_a"]
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        async with app.transaction():
-            await app.execute("SELECT set_config('app.org_id', 'org_t1', true)")
-            await app.execute("INSERT INTO users (org_id, user_id, email) VALUES ('org_t2', 'usr_x', 'x')")
+    with pytest.raises(asyncpg.InsufficientPrivilegeError, match="row-level security"):
+        async with core.transaction():
+            await core.execute("SELECT set_config('app.org_id', 'org_t1', true)")
+            await core.execute(
+                "INSERT INTO mock_cases (org_id, subtenant_id, case_id, kind, summary)"
+                " VALUES ('org_t2', 'm', 'c', 'support', 's')"
+            )
     await app.close()
+    await core.close()
 
 
 async def test_sign_in_and_cross_tenant_refusal(owner):

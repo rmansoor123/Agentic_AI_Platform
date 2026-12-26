@@ -18,7 +18,14 @@ class Services:
         await self._http.aclose()
 
     async def call(
-        self, method: str, service: str, path: str, token: str, body: Any = None, **params: str
+        self,
+        method: str,
+        service: str,
+        path: str,
+        token: str,
+        body: Any = None,
+        headers: dict[str, str] | None = None,
+        **params: str,
     ) -> Any:
         """service is the env prefix, e.g. REGISTRY for REGISTRY_URL."""
         try:
@@ -27,7 +34,7 @@ class Services:
                 env(f"{service}_URL") + path,
                 json=body,
                 params=params or None,
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {token}"} | (headers or {}),
             )
         except httpx.HTTPError as exc:
             raise PlatformError("UNAVAILABLE", f"{service.lower()} unavailable") from exc

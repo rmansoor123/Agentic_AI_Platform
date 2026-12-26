@@ -74,7 +74,10 @@ async def test_data_layer_rejects_missing_org():
 def test_every_table_has_org_id_and_rls():
     sql = "\n".join(p.read_text() for p in Path().glob("**/migrations/*.sql") if ".venv" not in p.parts)
     tables = re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", sql, re.S)
-    assert tables and len(tables) == sql.count("CREATE TABLE")
+    copies = re.findall(r"CREATE TABLE ([\w.]+) \(LIKE (\w+) INCLUDING ALL\);", sql)
+    assert tables and len(tables) + len(copies) == sql.count("CREATE TABLE")
+    for name, original in copies:
+        assert original in dict(tables) and f"enable_tenant_rls('{name}')" in sql, name
     for name, body in tables:
         assert re.search(r"\borg_id text\b", body), name
         assert f"enable_tenant_rls('{name}')" in sql, name

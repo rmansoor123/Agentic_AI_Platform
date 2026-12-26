@@ -84,6 +84,7 @@ SERVICES = {
     "MEMORY": {"exchange:agent", "renew:remember"},
     "MCP": {"exchange:tool"},
     "RUNTIME": {"renew:continue"},
+    "EVAL": {"exchange:agent", "sandbox"},
 }
 
 
@@ -98,6 +99,32 @@ def allow_service(key: str, permission: str) -> None:
 
 
 Caller = Annotated[Claims, Depends(require_claims)]
+
+
+class SandboxUser(BaseModel):
+    user_id: str = Field(pattern=r"^usr_ev_[a-z0-9_]+$")
+    subtenant_id: str = Field(pattern=r"^mer_ev_[a-z0-9_]+$")
+    role: str = Field(pattern=r"^[a-z_]+$")
+
+
+@app.post("/v1/sandbox-token")
+async def sandbox_token(
+    body: SandboxUser, claims: Caller, x_service_key: Annotated[str, Header()]
+) -> TokenResponse:
+    """A made-up person for one eval case. Everything done with this token is a dry run (TOOL-F11)."""
+    allow_service(x_service_key, "sandbox")
+    if "platform_admin" not in claims.roles or claims.actor or body.role in ("platform_admin", "auditor"):
+        raise PlatformError(
+            "FORBIDDEN", "only an administrator can start evals, and never as staff of the platform"
+        )
+    person = Claims(
+        sub=body.user_id,
+        org_id=claims.org_id,
+        subtenant_id=body.subtenant_id,
+        roles=[body.role],
+        dry_run=True,
+    )
+    return TokenResponse(access_token=sign(person, env("JWT_PRIVATE_KEY")))
 
 
 class NewIdentity(BaseModel):
@@ -196,8 +223,10 @@ async def exchange(
     async with db.tx(claims.org_id) as conn:
         known = await conn.fetchval(
             "SELECT 1 FROM agent_versions v JOIN agent_identities i USING (org_id, version_id)"
-            " WHERE v.version_id = $1 AND v.status = 'active' AND i.status = 'active'",
+            " WHERE v.version_id = $1 AND v.status = 'active' AND i.status = 'active'"
+            " AND ($2 OR v.stage = 'live' OR v.canary_percent > 0)",  # a candidate only ever runs in the sandbox
             body.agent_version_id,
+            claims.dry_run,
         )
     if not known:
         raise PlatformError("FORBIDDEN", "unregistered agent version")

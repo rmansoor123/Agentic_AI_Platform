@@ -70,6 +70,8 @@ async def create(
         if rule is None:
             raise PlatformError("FORBIDDEN", "the agent definition names no reviewers for this")
         queue, minutes = rule["queue"], float(rule["deadline_hours"]) * 60
+        if claims.dry_run:
+            queue = f"sandbox:{queue}"  # recorded, but no reviewer is asked
     async with db.tx(claims.org_id) as conn:
         row = await conn.fetchrow(
             "INSERT INTO approval_requests (org_id, request_id, subtenant_id, trace_id, type, user_id,"  # noqa: S608

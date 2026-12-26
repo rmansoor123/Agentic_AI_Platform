@@ -32,7 +32,7 @@ db: TenantDB
 services: Services
 llm: httpx.AsyncClient
 redis: Redis
-RATE_PER_MINUTE = 120
+RATE_PER_MINUTE, DRY_RUNS_PER_MINUTE = 120, 900
 
 
 @asynccontextmanager
@@ -95,13 +95,14 @@ async def enforce_limits(claims: Claims, definition: dict[str, Any], run_id: str
         raise PlatformError("BUDGET_EXCEEDED", "this task has used its budget")
     if float(month) >= definition["budgets"]["monthly_usd"]:
         raise PlatformError("BUDGET_EXCEEDED", "this agent has used its monthly budget")
-    key = f"rate:{claims.org_id}:{claims.actor}:{int(time.time() // 60)}"
+    kind, most = ("dry", DRY_RUNS_PER_MINUTE) if claims.dry_run else ("live", RATE_PER_MINUTE)
+    key = f"rate:{kind}:{claims.org_id}:{claims.actor}:{int(time.time() // 60)}"  # evals never use up a live agent's share
     try:
         count = await redis.incr(key)
         await redis.expire(key, 120)
     except RedisError as exc:
         raise PlatformError("UNAVAILABLE", "rate limiter unavailable") from exc
-    if count > RATE_PER_MINUTE:
+    if count > most:
         raise PlatformError("RATE_LIMITED", "too many model calls this minute")
 
 

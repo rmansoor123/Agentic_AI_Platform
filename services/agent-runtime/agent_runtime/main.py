@@ -231,6 +231,7 @@ async def execute(
             "trace_id": envelope.trace_id,
             "outcome": outcome,
             "phase": "later" if later else "answer",
+            "dry_run": claims.dry_run,
         }
         try:
             await events.publish("interactions.completed", event)
@@ -272,6 +273,11 @@ async def execute(
             state = await advance(load_graph(definition), config, start, token, run["wake"])
             if waiting := state.get("__interrupt__"):
                 request = waiting[0].value
+                if (
+                    request.get("kind") == "event" and claims.dry_run
+                ):  # nothing will ever happen in the sandbox
+                    await finish("escalated" if state.get("escalated") else "resolved", state["answer"])
+                    return
                 if request.get("kind") == "event":
                     # The wait exists before the run says it is waiting, so a crash in between cannot lose it.
                     hours = float(request["deadline_hours"])
@@ -392,8 +398,8 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
         )  # its history is about to be read
         run = dict(
             await conn.fetchrow(
-                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until)"
-                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9)) RETURNING *",
+                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until, dry_run)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10) RETURNING *",
                 claims.org_id,
                 new_id("run"),
                 e.session_id,
@@ -403,6 +409,7 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
                 e.trace_id,
                 await seal_json(conn, claims.org_id, e.subtenant_id, e.model_dump(mode="json")),
                 LEASE_S,
+                claims.dry_run,
             )
         )
     launch(claims, token, run, version["definition"], {})

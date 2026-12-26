@@ -16,7 +16,7 @@ from tests.integration.test_decisions import DEFINITION
 from tests.integration.test_isolation import get
 from tests.integration.test_memory import MEMORY, add, clean, learned, search  # noqa: F401
 from tests.integration.test_tools import IDENTITY, PG, REGISTRY, agent_token, post, user_token
-from tests.integration.test_trust import acting, admin
+from tests.integration.test_trust import SKIP, acting, admin, verified_admin
 
 pytestmark = pytest.mark.integration
 
@@ -25,9 +25,9 @@ pytestmark = pytest.mark.integration
 async def test_each_login_has_exactly_the_documented_rights(owner):  # noqa: F811
     rows = await owner.fetch(
         "SELECT grantee, table_schema AS s, table_name AS t, privilege_type AS p FROM information_schema.role_table_grants"
-        " WHERE table_schema IN ('public','checkpoints') AND (grantee LIKE 'svc\\_%' OR grantee IN ('platform_app','PUBLIC'))"
+        " WHERE table_schema IN ('public','checkpoints','sandbox') AND (grantee LIKE 'svc\\_%' OR grantee IN ('platform_app','PUBLIC'))"
     )
-    has = {(r["grantee"], r["t"] if r["s"] == "public" else "checkpoints.*", r["p"]) for r in rows}
+    has = {(r["grantee"], r["t"] if r["s"] == "public" else f"{r['s']}.*", r["p"]) for r in rows}
     wanted = {
         (f"svc_{service}", target, RIGHTS[x])
         for service, rights in matrix().items()
@@ -74,7 +74,14 @@ async def test_an_agent_reads_only_the_memory_types_in_its_definition(clean):  #
     found = {}
     for semver, types in (("1", ["semantic"]), ("2", ["semantic", "procedural"])):
         definition["memory"]["types"] = types
-        r = await post(REGISTRY, "/v1/agents/versions", await admin(), semver=semver, definition=definition)
+        r = await post(
+            REGISTRY,
+            "/v1/agents/versions",
+            await verified_admin(),
+            semver=semver,
+            definition=definition,
+            bypass_reason=SKIP,
+        )
         token = await acting(r.json()["version_id"])
         found[semver] = await search(token, "calling about ovens", types=["semantic", "procedural"])
     assert "procedural" not in "".join(found["1"]) and "semantic" in "".join(found["1"])

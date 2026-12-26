@@ -47,13 +47,16 @@ async def login(conn: Any, role: str, password: str, extra: str = "") -> None:
 async def access(conn: Any) -> None:
     """One transaction, so running services never see a moment without their rights."""
     async with conn.transaction():
-        await conn.execute("REVOKE ALL ON ALL TABLES IN SCHEMA public, checkpoints FROM platform_app")
-        await conn.execute("REVOKE ALL ON SCHEMA checkpoints FROM platform_app")
+        targets = [target for rights in matrix().values() for target in rights]
+        extra = sorted({t.removesuffix(".*") for t in targets if t.endswith(".*")})
+        schemas = ", ".join(["public", *extra])
+        await conn.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA {schemas} FROM platform_app")
+        await conn.execute(f"REVOKE ALL ON SCHEMA {', '.join(extra)} FROM platform_app")
         for service, rights in matrix().items():
             role = f"svc_{service}"
             await login(conn, role, os.environ[f"DB_PW_{service.upper()}"], "NOSUPERUSER NOBYPASSRLS")
             await conn.execute(f"GRANT platform_app TO {role}")
-            await conn.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA public, checkpoints FROM {role}")
+            await conn.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA {schemas} FROM {role}")
             for target, letters in rights.items():
                 if letters == "X":
                     await conn.execute(f"GRANT EXECUTE ON FUNCTION {target} TO {role}")

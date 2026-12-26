@@ -70,6 +70,7 @@ services:
       DB_PW_KNOWLEDGE: ${DB_PW_KNOWLEDGE:?run make env}
       DB_PW_MCP: ${DB_PW_MCP:?run make env}
       DB_PW_MOCK: ${DB_PW_MOCK:?run make env}
+      DB_PW_SANDBOX: ${DB_PW_SANDBOX:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
@@ -83,6 +84,7 @@ services:
       SVC_KEY_MEMORY: ${SVC_KEY_MEMORY:?run make env}
       SVC_KEY_MCP: ${SVC_KEY_MCP:?run make env}
       SVC_KEY_RUNTIME: ${SVC_KEY_RUNTIME:?run make env}
+      SVC_KEY_EVAL: ${SVC_KEY_EVAL:?run make env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports: ["127.0.0.1:${PORT_IDENTITY:-18001}:8000"]
     depends_on:
@@ -105,6 +107,7 @@ services:
     command: ["uvicorn", "registry_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      EVAL_KEY: ${SVC_KEY_EVAL}
       IDENTITY_URL: http://identity-service:8000
       KAFKA_BROKERS: redpanda:9092
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -344,7 +347,9 @@ services:
       REGISTRY_URL: http://registry-service:8000
       CHANNEL_URL: http://channel-gateway:8000
       RUNTIME_URL: http://agent-runtime:8000
-      FIXTURES_URL: http://mock-domain-apis:8000
+      FIXTURES_URL: http://sandbox-domain-apis:8000
+      CORE_URL: http://mock-domain-apis:8000
+      SERVICE_KEY: ${SVC_KEY_EVAL}
     ports: ["127.0.0.1:${PORT_EVAL:-18010}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -456,11 +461,25 @@ services:
     <<: *service
     command: ["uvicorn", "merchant_mock_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      FIXTURES: ${AUTH_DEV_MODE:-false}   # eval merchants, dev only
+      FIXTURES: ${AUTH_DEV_MODE:-false}   # lets the demo close a risk case, dev only
       KAFKA_BROKERS: redpanda:9092
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://svc_mock:${DB_PW_MOCK:?run make env}@postgres:5432/platform
+    networks: [tools]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redpanda: {condition: service_healthy}
+    healthcheck: *health
+  sandbox-domain-apis:   # the same core system for evals, with its own tables and login
+    <<: *service
+    command: ["uvicorn", "merchant_mock_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      SANDBOX: "true"
+      KAFKA_BROKERS: redpanda:9092
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_sandbox:${DB_PW_SANDBOX:?run make env}@postgres:5432/platform?search_path=sandbox
     networks: [tools]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -474,9 +493,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       MCP_SERVER: devices
       MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
     networks: [tools]
     depends_on:
       mock-domain-apis: {condition: service_healthy}
+      sandbox-domain-apis: {condition: service_healthy}
     healthcheck: *health
   merchant-payments:
     <<: *service
@@ -486,9 +507,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       MCP_SERVER: payments
       MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
     networks: [tools]
     depends_on:
       mock-domain-apis: {condition: service_healthy}
+      sandbox-domain-apis: {condition: service_healthy}
     healthcheck: *health
   merchant-cases:
     <<: *service
@@ -498,9 +521,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       MCP_SERVER: cases
       MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
     networks: [tools]
     depends_on:
       mock-domain-apis: {condition: service_healthy}
+      sandbox-domain-apis: {condition: service_healthy}
     healthcheck: *health
   seed:
     <<: *service

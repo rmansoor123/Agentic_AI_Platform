@@ -1,5 +1,6 @@
 """System of record for agents, versions, tools and grants."""
 
+import hmac
 import json
 import logging
 import time
@@ -7,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
+from common.audit import note
 from common.auth import Claims, claims_for, require_claims
 from common.clients import Services
 from common.config import env
@@ -88,6 +90,9 @@ class ToolIn(BaseModel):
 class VersionIn(BaseModel):
     semver: str
     definition: dict[str, Any]
+    bypass_reason: str | None = Field(
+        default=None, min_length=10, max_length=500
+    )  # live at once, without evals
 
 
 @app.put("/v1/tools")
@@ -116,6 +121,8 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
 @app.post("/v1/agents/versions", status_code=201)
 async def register(body: VersionIn, claims: Admin, authorization: Auth) -> dict[str, Any]:
     """Register an agent version and give it its own identity. Versions are immutable; repeating one is a no-op."""
+    if body.bypass_reason and not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to skip the evals")
     out = await save_version(body, claims)
     token = authorization.split(" ", 1)[1]
     await services.call("POST", "IDENTITY", "/v1/agent-identities", token, {"version_id": out["version_id"]})
@@ -161,14 +168,19 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
             return {"agent_id": agent_id, "version_id": old["version_id"]}
         version_id = new_id("ver")
         await conn.execute(
-            "INSERT INTO agent_versions (org_id, version_id, agent_id, semver, definition, status)"
-            " VALUES ($1,$2,$3,$4,$5,'active')",
+            "INSERT INTO agent_versions (org_id, version_id, agent_id, semver, definition, status, stage, live_at)"
+            " VALUES ($1,$2,$3,$4,$5,'active', CASE WHEN $6 THEN 'live' ELSE 'candidate' END, CASE WHEN $6 THEN now() END)",
             claims.org_id,
             version_id,
             agent_id,
             body.semver,
             json.dumps(body.definition),
+            body.bypass_reason is not None,
         )
+        if body.bypass_reason:
+            await note(
+                conn, claims, "evals.bypassed", {"version_id": version_id, "reason": body.bypass_reason}
+            )
         try:
             for tool, constraints in wanted.items():
                 await conn.execute(
@@ -181,6 +193,101 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
         except ForeignKeyViolation as exc:
             raise PlatformError("INVALID_REQUEST", f"unregistered tool {tool}") from exc
     return {"agent_id": agent_id, "version_id": version_id}
+
+
+class Traffic(BaseModel):
+    percent: int = Field(ge=0, le=100)
+    bypass_reason: str | None = Field(default=None, min_length=10, max_length=500)
+
+
+@app.post("/v1/versions/{version_id}/traffic")
+async def traffic(version_id: str, body: Traffic, claims: Admin) -> dict[str, Any]:
+    """Give a version a share of new conversations, or all of them at 100. It must have passed its evals (ORCH-F11)."""
+    if body.bypass_reason and not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to skip the evals")
+    async with db.tx(claims.org_id) as conn:
+        agent_id = await conn.fetchval(
+            "SELECT v.agent_id FROM agent_versions v JOIN agents a USING (org_id, agent_id)"  # noqa: S608
+            f" JOIN agent_identities i USING (org_id, version_id) WHERE v.version_id=$1 AND {USABLE} FOR UPDATE OF a",
+            version_id,
+        )
+        if agent_id is None:
+            raise PlatformError("NOT_FOUND", "no such usable version")
+        latest = "SELECT decision FROM scorecards WHERE version_id=$1 ORDER BY created_at DESC LIMIT 1"
+        if body.percent and not body.bypass_reason and await conn.fetchval(latest, version_id) != "pass":
+            raise PlatformError("POLICY_DENIED", "this version has not passed its evals")
+        await conn.execute(
+            "UPDATE agent_versions SET canary_percent=0, updated_at=now() WHERE agent_id=$1 AND canary_percent>0",
+            agent_id,
+        )
+        if body.percent == 100:
+            change = (
+                "UPDATE agent_versions SET stage='live', live_at=now(), updated_at=now() WHERE version_id=$1"
+            )
+            await conn.execute(change, version_id)
+        elif body.percent:
+            change = "UPDATE agent_versions SET canary_percent=$2, updated_at=now() WHERE version_id=$1"
+            await conn.execute(change, version_id, body.percent)
+        detail = {
+            "version_id": version_id,
+            "percent": body.percent,
+            "evals_skipped_because": body.bypass_reason,
+        }
+        await note(conn, claims, "version.traffic", detail)
+    await announce(claims, f"traffic.{body.percent}", version_id)
+    return {"version_id": version_id, "percent": body.percent}
+
+
+class Scorecard(BaseModel):
+    decision: Literal["pass", "fail"]
+    baseline_version_id: str | None = None
+    report: dict[str, Any]
+
+
+@app.post("/v1/versions/{version_id}/scorecard", status_code=201)
+async def attach(
+    version_id: str, body: Scorecard, claims: Admin, x_service_key: Annotated[str, Header()]
+) -> dict[str, str]:
+    """Only eval-service can write a scorecard, so nobody can type in a pass (EVAL-F12)."""
+    if not hmac.compare_digest(x_service_key.encode(), env("EVAL_KEY").encode()):
+        raise PlatformError("FORBIDDEN", "scorecards come from eval-service")
+    scorecard_id = new_id("evr")
+    try:
+        async with db.tx(claims.org_id) as conn:
+            await conn.execute(
+                "INSERT INTO scorecards (org_id, scorecard_id, version_id, baseline_version_id, decision, report)"
+                " VALUES ($1,$2,$3,$4,$5,$6)",
+                claims.org_id,
+                scorecard_id,
+                version_id,
+                body.baseline_version_id,
+                body.decision,
+                json.dumps(body.report),
+            )
+    except ForeignKeyViolation as exc:
+        raise PlatformError("NOT_FOUND", "no such version") from exc
+    return {"scorecard_id": scorecard_id}
+
+
+@app.get("/v1/agents/{name}/versions")
+async def versions(name: str, claims: Admin) -> list[dict[str, Any]]:
+    """Every version of one agent with its latest scorecard: the data behind the agent page."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT v.version_id, v.semver, v.stage, v.canary_percent, v.live_at, v.created_at, i.status AS identity,"
+            " v.definition->'instructions'->'prompts' AS prompts, s.decision, s.report, s.created_at AS scored_at"
+            " FROM agents a JOIN agent_versions v USING (org_id, agent_id) JOIN agent_identities i USING (org_id, version_id)"
+            " LEFT JOIN LATERAL (SELECT * FROM scorecards c WHERE c.org_id=v.org_id AND c.version_id=v.version_id"
+            "   ORDER BY c.created_at DESC LIMIT 1) s ON true"
+            " WHERE a.name=$1 ORDER BY v.created_at DESC LIMIT 50",
+            name,
+        )
+    if not rows:
+        raise PlatformError("NOT_FOUND", "no such agent")
+    return [
+        dict(x) | {"prompts": json.loads(x["prompts"] or "{}"), "report": json.loads(x["report"] or "null")}
+        for x in rows
+    ]
 
 
 class Switch(BaseModel):
@@ -250,12 +357,21 @@ USABLE = """v.status='active' AND i.status='active' AND NOT EXISTS (
 async def agents(claims: Caller) -> list[dict[str, Any]]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
-            "SELECT DISTINCT ON (a.name) a.agent_id, a.name, a.owner_team, a.cost_center, a.risk_tier, a.status,"  # noqa: S608
-            " v.version_id, v.semver FROM agents a JOIN agent_versions v USING (org_id, agent_id)"
-            f" JOIN agent_identities i USING (org_id, version_id) WHERE {USABLE}"
-            " ORDER BY a.name, v.created_at DESC"
+            "SELECT a.agent_id, a.name, a.owner_team, a.cost_center, a.risk_tier, a.status,"  # noqa: S608
+            " v.version_id, v.semver, v.stage, v.canary_percent FROM agents a JOIN agent_versions v USING (org_id, agent_id)"
+            f" JOIN agent_identities i USING (org_id, version_id) WHERE {USABLE} AND (v.stage='live' OR v.canary_percent>0)"
+            " ORDER BY a.name, v.live_at DESC NULLS LAST"
         )
-    return [dict(r) for r in rows]
+    canaries = {r["name"]: r for r in rows if r["canary_percent"]}
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        if r["stage"] == "live" and r["name"] not in out:
+            c = canaries.get(r["name"])
+            canary = {"version_id": c["version_id"], "percent": c["canary_percent"]} if c else None
+            out[r["name"]] = {k: v for k, v in dict(r).items() if k not in ("stage", "canary_percent")} | {
+                "canary": canary
+            }
+    return list(out.values())
 
 
 @app.get("/v1/versions/{version_id}")

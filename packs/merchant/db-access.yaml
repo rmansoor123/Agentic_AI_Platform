@@ -1,2 +1,3 @@
-# The mock core system. Same format as deploy/db-access.yaml.
-mock: {mock_devices: SIU, mock_deposits: SIU, mock_cases: SIU, subtenants: SI, users: SI}
+# The mock core system and its sandbox twin. Same format as deploy/db-access.yaml.
+mock: {mock_devices: SIU, mock_deposits: SIU, mock_cases: SIU}
+sandbox: {sandbox.*: SIU}

@@ -28,6 +28,7 @@ DATABASE_LOGINS = (
     "KNOWLEDGE",
     "MCP",
     "MOCK",
+    "SANDBOX",
 )
 lines = {
     "LANGFUSE_PUBLIC_KEY": public,
@@ -48,7 +49,10 @@ lines = {
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
     "LITELLM_MASTER_KEY": "sk-" + secrets.token_hex(24),
     "CHECKPOINT_KEY": secrets.token_hex(32),
-    **{f"SVC_KEY_{n}": secrets.token_hex(32) for n in ("CHANNEL", "MEMORY", "MCP", "RUNTIME", "WORKER")},
+    **{
+        f"SVC_KEY_{n}": secrets.token_hex(32)
+        for n in ("CHANNEL", "MEMORY", "MCP", "RUNTIME", "WORKER", "EVAL")
+    },
     "AUTH_DEV_MODE": "true",
     "OPENAI_API_KEY": "",
     "ANTHROPIC_API_KEY": "",

@@ -73,15 +73,33 @@ async def token_for(org: str, user: str, subtenant: str | None = None) -> str:
     return str(out["access_token"])
 
 
+async def sandbox_token(org: str, user: str, merchant: str, role: str) -> str:
+    out = await services.call(
+        "POST",
+        "IDENTITY",
+        "/v1/sandbox-token",
+        await token_for(org, env("EVAL_ADMIN", "usr_admin")),
+        {"user_id": user, "subtenant_id": merchant, "role": role},
+        headers={"X-Service-Key": env("SERVICE_KEY")},
+    )
+    return str(out["access_token"])
+
+
 async def turn(
-    token: str, agent: str, text: str, confirm: str, session: str | None
+    token: str, agent: str, version: str, text: str, confirm: str, session: str | None
 ) -> tuple[dict[str, Any], str]:
     sent = await services.call(
         "POST",
         "CHANNEL",
         "/v1/messages",
         token,
-        {"text": text, "channel": "web_chat", "target_agent": agent, "session_id": session},
+        {
+            "text": text,
+            "channel": "web_chat",
+            "target_agent": agent,
+            "agent_version_id": version,
+            "session_id": session,
+        },
     )
     while True:
         run = await services.call("GET", "RUNTIME", f"/v1/runs/{sent['run_id']}", token)
@@ -99,7 +117,7 @@ async def turn(
 
 
 async def play(
-    org: str, eval_run: str, agent: str, case: dict[str, Any], defaults: dict[str, Any]
+    org: str, eval_run: str, agent: str, version: str, case: dict[str, Any], defaults: dict[str, Any]
 ) -> dict[str, Any]:
     slug = re.sub(r"[^a-z0-9]", "_", f"{eval_run[-10:]}_{case['id']}".lower())
     user, merchant, device = f"usr_ev_{slug}", f"mer_ev_{slug}", case.get("device", {})
@@ -113,8 +131,6 @@ async def play(
             await token_for(org, env("EVAL_ADMIN", "usr_admin")),
             {
                 "subtenant_id": merchant,
-                "user_id": user,
-                "role": case.get("role", "merchant_owner"),
                 "firmware": device.get("firmware", "4.3"),
                 "drops": device.get("drops", 0),
                 "battery": device.get("battery", 80),
@@ -122,11 +138,13 @@ async def play(
                 "deposit": case.get("deposit", "PAID"),
             },
         )
-        session, token = None, await token_for(org, user, merchant)
+        session, token = None, await sandbox_token(org, user, merchant, case.get("role", "merchant_owner"))
         started = time.monotonic()
         async with asyncio.timeout(CASE_TIMEOUT_S):
             for text in case["say"]:
-                run, session = await turn(token, agent, text, case.get("confirm", "approved"), session)
+                run, session = await turn(
+                    token, agent, version, text, case.get("confirm", "approved"), session
+                )
                 traces.append(run["trace_id"])
                 outcome, answer = run["outcome"], run["answer"]
                 if run["error"]:
@@ -170,13 +188,18 @@ async def play(
 
 
 async def run_all(
-    org: str, eval_run: str, body: RunRequest, cases: list[dict[str, Any]], defaults: dict[str, Any]
+    org: str,
+    eval_run: str,
+    version: str,
+    body: RunRequest,
+    cases: list[dict[str, Any]],
+    defaults: dict[str, Any],
 ) -> None:
     gate = asyncio.Semaphore(body.concurrency)
 
     async def one(case: dict[str, Any]) -> dict[str, Any]:
         async with gate:
-            return await play(org, eval_run, body.agent, case, defaults)
+            return await play(org, eval_run, body.agent, version, case, defaults)
 
     status, metrics = "done", {}
     try:
@@ -221,7 +244,7 @@ async def start(body: RunRequest, claims: Admin) -> dict[str, str]:
             version,
             body.dataset,
         )
-    task = asyncio.create_task(run_all(claims.org_id, run_id, body, cases, data["defaults"]))
+    task = asyncio.create_task(run_all(claims.org_id, run_id, version, body, cases, data["defaults"]))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return {"run_id": run_id}
@@ -251,6 +274,6 @@ async def simulate_decision(
     if not re.fullmatch(r"CASE-[A-Z0-9]{8}", case_id):
         raise PlatformError("INVALID_REQUEST", "not a case number")
     out: dict[str, str] = await services.call(
-        "POST", "FIXTURES", f"/cases/{case_id}/resolve", authorization.split(" ", 1)[1]
+        "POST", "CORE", f"/cases/{case_id}/resolve", authorization.split(" ", 1)[1]
     )
     return out

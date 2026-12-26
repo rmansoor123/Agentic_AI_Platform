@@ -35,11 +35,26 @@ async def admin():
     return await user_token("usr_admin", None)
 
 
+async def verified_admin():
+    r = await post(IDENTITY, "/v1/dev/step-up", await admin(), code="000000")
+    return r.json()["access_token"]
+
+
+SKIP = "a throwaway agent in a test"
+
+
 async def register(name, semver="1"):
     """A throwaway agent, so these tests never switch off the real one."""
     definition = yaml.safe_load(DEFINITION)
     definition["metadata"]["name"] = name
-    r = await post(REGISTRY, "/v1/agents/versions", await admin(), semver=semver, definition=definition)
+    r = await post(
+        REGISTRY,
+        "/v1/agents/versions",
+        await verified_admin(),
+        semver=semver,
+        definition=definition,
+        bypass_reason=SKIP,
+    )
     assert r.status_code == 201, r.text
     return r.json()["version_id"]
 

@@ -1,5 +1,6 @@
 """Where users reach agents: builds the envelope, screens input, starts runs, streams answers."""
 
+import hashlib
 import json
 import re
 from collections.abc import AsyncIterator
@@ -74,11 +75,19 @@ async def sign_in(body: SignIn) -> dict[str, Any]:
     return out
 
 
-async def delegate(token: str, agent_name: str) -> tuple[str, str]:
+async def delegate(token: str, agent_name: str, session_id: str = "") -> tuple[str, str]:
+    """The version that serves this conversation. A session always lands on the same side of a canary split."""
     agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
-    version = next((a["version_id"] for a in agents if a["name"] == agent_name), None)
-    if version is None:
+    found = next((a for a in agents if a["name"] == agent_name), None)
+    if found is None:
         raise PlatformError("NOT_FOUND", "this assistant is not available right now")
+    version, canary = found["version_id"], found["canary"]
+    if (
+        canary
+        and session_id
+        and int(hashlib.sha256(session_id.encode()).hexdigest(), 16) % 100 < canary["percent"]
+    ):
+        version = canary["version_id"]
     return await services.exchange(token, agent_version_id=version), version
 
 
@@ -101,6 +110,7 @@ class MessageIn(BaseModel):
     channel: Literal["clover_device", "web_chat"]
     target_agent: str = "merchant-support"
     session_id: str | None = None
+    agent_version_id: str | None = None  # evals only: test exactly this version
     locale: str = "en-US"
 
 
@@ -112,7 +122,13 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
         if body.session_id:
             await session_of(claims, body.session_id)
         session_id = body.session_id or new_id("ses")
-        delegated, version = await delegate(token, body.target_agent)
+        if body.agent_version_id and not claims.dry_run:
+            raise PlatformError("FORBIDDEN", "only a dry run can choose a version")
+        if body.agent_version_id:
+            version = body.agent_version_id
+            delegated = await services.exchange(token, agent_version_id=version)
+        else:
+            delegated, version = await delegate(token, body.target_agent, session_id)
         # Screened before it is stored or passed on. If the check cannot run, the message is refused.
         checked = await services.call(
             "POST",
@@ -215,11 +231,18 @@ class Answer(BaseModel):
 @app.post("/v1/confirmations/{request_id}", status_code=202)
 async def confirmation(request_id: str, body: Answer, claims: User, authorization: Auth) -> dict[str, str]:
     token = authorization.split(" ", 1)[1]
-    session = await session_of(claims, body.session_id)
+    await session_of(claims, body.session_id)
+    async with db.tx(claims.org_id) as conn:
+        # The version that asked gets the answer, even if another one went live in between.
+        version = await conn.fetchval(
+            "SELECT version_id FROM runs WHERE waiting_for=$1 AND session_id=$2", request_id, body.session_id
+        )
+    if version is None:
+        raise PlatformError("NOT_FOUND", "nothing is waiting for this answer")
     await services.call(
         "POST", "APPROVAL", f"/v1/requests/{request_id}:decide", token, {"decision": body.option}
     )
-    delegated, _ = await delegate(token, session["agent_name"])
+    delegated = await services.exchange(token, agent_version_id=version)
     out: dict[str, str] = await services.call(
         "POST", "RUNTIME", "/v1/runs:resume", delegated, {"request_id": request_id}
     )

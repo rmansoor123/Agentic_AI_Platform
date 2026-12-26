@@ -5,12 +5,14 @@ identity: {users: S, agent_versions: S, agent_identities: SIU, tool_grants: S, r
 registry:
   organizations: S
   agents: SIU
-  agent_versions: SI
+  agent_versions: SIU
   agent_identities: S
   tools: SIU
   tool_grants: SI
   kill_switches: SIU
   model_catalog: S
+  scorecards: SI
+  audit_events: I
 policy: {policy_decisions: SI}
 approval: {approval_requests: SIU}
 audit:
@@ -22,6 +24,7 @@ audit:
   guardrail_events: S
   kill_switches: S
   agent_identities: S
+  scorecards: S
 guardrail: {guardrail_events: I}
 model: {cost_records: SI, model_catalog: S}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}

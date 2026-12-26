@@ -24,6 +24,7 @@ SOURCES = {
     "kill_switches": "switch_id",
     "agent_identities": "version_id",
     "audit_events": "event_id",
+    "scorecards": "scorecard_id",
 }
 
 

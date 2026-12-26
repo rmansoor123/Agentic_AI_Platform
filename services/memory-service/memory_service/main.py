@@ -197,6 +197,8 @@ async def still_wanted(conn: Any, claims: Claims, run: Any) -> bool:
 
 async def learn(event: dict[str, Any]) -> None:
     """F4: one finished run becomes notes and facts. Handling the same run again does nothing."""
+    if event.get("dry_run"):
+        return  # evals leave no memories
     org, run_id = event["org_id"], event["run_id"]
     later = event.get("phase") == "later"  # a wait ended: note the result, but the user said nothing new
     job = f"{run_id}/later" if later else run_id

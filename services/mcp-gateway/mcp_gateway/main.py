@@ -123,7 +123,7 @@ async def guard(
 async def too_many(claims: Claims, tool: str, limit: int) -> bool:
     """Per agent across all merchants, and per tool for one merchant (TOOL-F09)."""
     minute = int(time.time() // 60)
-    who = f"{claims.org_id}:{claims.actor}"
+    who = f"{claims.org_id}:{claims.actor}{':dry' if claims.dry_run else ''}"
     try:
         for key, most in ((who, AGENT_PER_MINUTE), (f"{who}:{claims.subtenant_id}:{tool}", limit)):
             name = f"toolrate:{key}:{minute}"

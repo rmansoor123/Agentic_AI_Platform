@@ -3,6 +3,7 @@
 from typing import Any
 
 import httpx
+from common.auth import bearer
 from common.config import env
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
@@ -15,7 +16,9 @@ mcp = MCPServer(f"merchant-{NAME}")
 
 async def call(ctx: Context, method: str, path: str, body: Any = None) -> dict[str, Any]:
     headers = {"Authorization": (ctx.headers or {}).get("authorization", "")}
-    async with httpx.AsyncClient(base_url=env("MOCK_API_URL"), timeout=5) as c:
+    # Each core system also refuses the other's tokens, so a mistake here cannot reach live data.
+    target = "SANDBOX_API_URL" if bearer(headers["Authorization"]).dry_run else "MOCK_API_URL"
+    async with httpx.AsyncClient(base_url=env(target), timeout=5) as c:
         r = await c.request(method, path, json=body, headers=headers)
     r.raise_for_status()
     out: dict[str, Any] = r.json()

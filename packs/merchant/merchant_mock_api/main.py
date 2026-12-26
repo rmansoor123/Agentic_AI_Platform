@@ -12,13 +12,14 @@ from common.errors import PlatformError
 from common.events import Publisher, consume
 from common.service import create_app
 from common.tenancy import TenantDB
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from ulid import ULID
 
 db: TenantDB
 events: Publisher
 CURRENT_FIRMWARE = "4.3"
+SANDBOX = env("SANDBOX", "false") == "true"
 
 
 @asynccontextmanager
@@ -26,10 +27,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, events
     db, events = await TenantDB.connect(env("DATABASE_URL")), Publisher()
     await events.start()
-    listener = asyncio.create_task(consume("approvals.decided", "merchant-core", on_decision))
+    listener = (
+        None if SANDBOX else asyncio.create_task(consume("approvals.decided", "merchant-core", on_decision))
+    )
     yield
-    listener.cancel()
-    await asyncio.gather(listener, return_exceptions=True)
+    if listener:
+        listener.cancel()
+        await asyncio.gather(listener, return_exceptions=True)
     await events.stop()
     await db.close()
 
@@ -43,8 +47,16 @@ Caller = Annotated[Claims, Depends(require_claims)]
 
 
 def tool(*names: str) -> Any:
-    """Agents get in only with a token for exactly this tool."""
-    return Depends(claims_for(*names))
+    """Agents get in only with a token for exactly this tool, and dry runs only in the sandbox."""
+    check = claims_for(*names)
+
+    async def allowed(authorization: Annotated[str | None, Header()] = None) -> Claims:
+        claims = await check(authorization)
+        if claims.dry_run != SANDBOX:
+            raise PlatformError("FORBIDDEN", "dry runs and live systems never mix")
+        return claims
+
+    return Depends(allowed)
 
 
 async def one(claims: Claims, sql: str, *args: Any) -> dict[str, Any]:
@@ -181,8 +193,6 @@ async def on_decision(event: dict[str, Any]) -> None:
 
 class Fixture(BaseModel):
     subtenant_id: str = Field(pattern=r"^mer_ev_[a-z0-9_]+$")  # can never touch a demo merchant
-    user_id: str = Field(pattern=r"^usr_ev_[a-z0-9_]+$")
-    role: Literal["merchant_owner", "merchant_staff"]
     firmware: str
     drops: int
     battery: int
@@ -192,23 +202,11 @@ class Fixture(BaseModel):
 
 @app.post("/fixtures", status_code=201)
 async def fixture(f: Fixture, claims: Caller) -> dict[str, str]:
-    """Create one throwaway merchant for an eval case."""
-    if env("FIXTURES", "false") != "true" or "platform_admin" not in claims.roles:
+    """The state one eval case starts from. Exists only in the sandbox."""
+    if not SANDBOX or "platform_admin" not in claims.roles:
         raise PlatformError("NOT_FOUND", "not found")
     async with db.tx(claims.org_id) as conn:
         org, held = claims.org_id, f.deposit == "HELD"
-        await conn.execute(
-            "INSERT INTO subtenants (org_id, subtenant_id, type, region) VALUES ($1,$2,'merchant','US')",
-            org,
-            f.subtenant_id,
-        )
-        await conn.execute(
-            "INSERT INTO users (org_id, user_id, email, roles, subtenant_ids) VALUES ($1,$2,$2,ARRAY[$3],ARRAY[$4])",
-            org,
-            f.user_id,
-            f.role,
-            f.subtenant_id,
-        )
         await conn.execute(
             "INSERT INTO mock_devices (org_id, subtenant_id, device_id, location, firmware, bluetooth_drops_today, battery_pct, update_fails)"
             " VALUES ($1,$2,'dev_reader','loc_main',$3,$4,$5,$6)",
