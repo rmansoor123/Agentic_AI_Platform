@@ -1,0 +1,53 @@
+# Every alert carries org, so finops-service files the incident in the right organization.
+# Rules about agents need a few conversations first: one slow answer is not a trend.
+groups:
+  - name: agents
+    rules:
+      - alert: LatencySLOBreached
+        expr: |
+          platform_agent_latency_p95_seconds{window="15m"} > on (org, agent) group_left () platform_agent_slo_latency_seconds
+          and on (org, agent, version) platform_agent_runs{window="15m"} >= 5
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.agent }} {{ $labels.version }}: 95% of first answers took up to {{ $value | printf \"%.1f\" }} s, over the target"}
+      - alert: ErrorRateHigh
+        expr: |
+          platform_agent_runs_failed{window="15m"} / platform_agent_runs{window="15m"} > 0.1
+          and platform_agent_runs{window="15m"} >= 5
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.agent }} {{ $labels.version }}: {{ $value | humanizePercentage }} of conversations ended in an error"}
+  - name: cost
+    rules:
+      - alert: BudgetWarning
+        expr: |
+          platform_agent_cost_month_usd / on (org, agent) group_left () platform_agent_budget_month_usd
+          >= on (org, agent) group_left () platform_agent_budget_warn_ratio
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.agent }} has used {{ $value | humanizePercentage }} of its monthly budget ({{ $labels.kind }})"}
+      - alert: BudgetExhausted
+        expr: platform_agent_cost_month_usd >= on (org, agent) group_left () platform_agent_budget_month_usd
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.agent }} reached its monthly budget ({{ $labels.kind }}); new runs are stopped"}
+  - name: safety
+    rules:
+      - alert: AttackSpike
+        # Many, and far more than this checkpoint's own normal over the past day. Most attacks are cut out of the text
+        # and the rest is answered, so counting blocked messages alone would miss them.
+        expr: |
+          platform_guardrail_attacks{window="15m"} >= 5
+          and on (org, checkpoint) platform_guardrail_attacks{window="15m"}
+            > on (org, checkpoint) 3 * platform_guardrail_attacks{window="24h"} / 96
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value }} attempts to manipulate an agent in 15 minutes, caught at the {{ $labels.checkpoint }} check"}
+      - alert: UnusualToolPattern
+        expr: sum by (org, agent, tool) (platform_tool_calls{window="15m", status="denied"}) >= 5
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.agent }} was refused {{ $labels.tool }} {{ $value }} times in 15 minutes"}
+  - name: platform
+    rules:
+      - alert: MetricsMissing
+        expr: up{job="platform"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "finops-service does not answer, so no other alert can fire"}

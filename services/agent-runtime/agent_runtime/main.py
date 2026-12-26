@@ -199,7 +199,8 @@ async def execute(
             sealed = await seal(conn, claims.org_id, run["subtenant_id"], answer)
             mine = await conn.fetchval(
                 "UPDATE runs SET status=$2, outcome=$3, answer=$4, error=$5, attempts=$6, waiting_for=$7,"
-                " lease_until=NULL, updated_at=now() WHERE run_id=$1 AND status='running' RETURNING run_id",
+                " lease_until=NULL, updated_at=now(), answered_at=coalesce(answered_at, now())"
+                " WHERE run_id=$1 AND status='running' RETURNING run_id",
                 run["run_id"],
                 "waiting" if waiting_for else "failed" if outcome == "failed" else "done",
                 outcome,

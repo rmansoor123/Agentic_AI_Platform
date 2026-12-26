@@ -88,13 +88,15 @@ def agent(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
     return claims
 
 
-async def enforce_limits(claims: Claims, definition: dict[str, Any], run_id: str) -> None:
+async def enforce_limits(claims: Claims, agent_id: str, definition: dict[str, Any], run_id: str) -> None:
+    """The month is counted per agent, so a new version does not start with a fresh budget. Evals have the same cap, apart."""
     async with db.tx(claims.org_id) as conn:
         task, month = await conn.fetchrow(
             "SELECT coalesce(sum(cost_usd) FILTER (WHERE run_id = $2), 0), coalesce(sum(cost_usd), 0)"
-            " FROM cost_records WHERE version_id = $1 AND created_at >= date_trunc('month', now())",
-            claims.actor,
+            " FROM cost_records WHERE agent_id = $1 AND dry_run = $3 AND created_at >= date_trunc('month', now())",
+            agent_id,
             run_id,
+            claims.dry_run,
         )
     if float(task) >= definition["models"]["budget_per_task_usd"]:
         raise PlatformError("BUDGET_EXCEEDED", "this task has used its budget")
@@ -149,7 +151,7 @@ async def record_cost(
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
             "INSERT INTO cost_records (org_id, record_id, agent_id, version_id, team, run_id, trace_id, model,"
-            " tokens_in, tokens_out, cost_usd, latency_ms, cached_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+            " tokens_in, tokens_out, cost_usd, latency_ms, cached_tokens, dry_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
             claims.org_id,
             new_id("call"),
             agent_id,
@@ -163,6 +165,7 @@ async def record_cost(
             cost,
             int((time.monotonic() - started) * 1000),
             (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
+            claims.dry_run,
         )
 
 
@@ -289,7 +292,7 @@ async def chat(
         raise PlatformError(
             "UNAVAILABLE", "no active model fits this capability, tier, residency and data class"
         )
-    await enforce_limits(claims, definition, hints.run_id)
+    await enforce_limits(claims, version["agent_id"], definition, hints.run_id)
 
     async def clean(m: dict[str, Any]) -> dict[str, Any]:
         if m["role"] == "system" or not isinstance(m.get("content"), str) or not m["content"]:

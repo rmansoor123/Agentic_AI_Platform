@@ -96,7 +96,7 @@ async def check(body: CheckRequest, claims: Annotated[Claims, Depends(require_cl
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
             "INSERT INTO guardrail_events (org_id, event_id, trace_id, version_id, checkpoint, action, findings,"
-            " latency_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            " latency_ms, dry_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             claims.org_id,
             result.event_id,
             body.trace_id,
@@ -105,6 +105,7 @@ async def check(body: CheckRequest, claims: Annotated[Claims, Depends(require_cl
             action,
             json.dumps(findings),
             result.latency_ms,
+            claims.dry_run,
         )
     if any(f.get("closed") for f in findings):
         # Nothing passes, but the content was not found to be bad: the caller may try again.

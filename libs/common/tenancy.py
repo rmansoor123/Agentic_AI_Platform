@@ -49,6 +49,10 @@ class TenantDB:
         """(org_id, run_id) of runs whose worker stopped reporting. Spans tenants."""
         return [(r["org_id"], r["run_id"]) for r in await self._pool.fetch("SELECT * FROM stale_runs()")]
 
+    async def all_orgs(self) -> list[str]:
+        """Every organization's ID, for jobs that then work inside one at a time."""
+        return [r["org_id"] for r in await self._pool.fetch("SELECT org_id FROM all_orgs()")]
+
     async def purge_expired(self) -> int:
         """Deletes memories past their date or whose merchant's key is gone. Spans tenants; returns only a count."""
         return int(await self._pool.fetchval("SELECT purge_expired()"))

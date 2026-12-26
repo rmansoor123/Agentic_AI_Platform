@@ -29,6 +29,7 @@ DATABASE_LOGINS = (
     "MCP",
     "MOCK",
     "SANDBOX",
+    "FINOPS",
 )
 lines = {
     "LANGFUSE_PUBLIC_KEY": public,
@@ -38,7 +39,14 @@ lines = {
     "LANGFUSE_UI_PASSWORD": secrets.token_hex(12),
     **{
         k: secrets.token_hex(24)
-        for k in ("LANGFUSE_DB_PASSWORD", "LANGFUSE_SALT", "CLICKHOUSE_PASSWORD", "MINIO_PASSWORD")
+        for k in (
+            "LANGFUSE_DB_PASSWORD",
+            "LANGFUSE_SALT",
+            "CLICKHOUSE_PASSWORD",
+            "MINIO_PASSWORD",
+            "GRAFANA_PASSWORD",
+            "ALERT_KEY",
+        )
     },
     "TEMPORAL_DB_PASSWORD": secrets.token_hex(24),
     "POSTGRES_PASSWORD": secrets.token_hex(24),

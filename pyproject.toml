@@ -44,7 +44,7 @@ package = false
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 [tool.pytest.ini_options]
-pythonpath = [".", "libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "services/guardrail-service", "services/model-gateway", "services/context-service", "services/agent-runtime", "services/channel-gateway", "services/eval-service", "services/knowledge-service", "services/memory-service", "services/workflow-worker", "services/audit-service", "packs/merchant"]
+pythonpath = [".", "libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "services/guardrail-service", "services/model-gateway", "services/context-service", "services/agent-runtime", "services/channel-gateway", "services/eval-service", "services/knowledge-service", "services/memory-service", "services/workflow-worker", "services/audit-service", "services/finops-service", "packs/merchant"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -59,8 +59,9 @@ ignore = ["E501"]  # ruff format owns layout; long SQL strings stay on one line
 "tests/**" = ["S", "ASYNC110"]
 "scripts/**" = ["S", "ASYNC"]
 "services/memory-service/**" = ["S608"]  # joins constant SQL fragments; values are always parameters
+"services/finops-service/**" = ["S608"]  # the same
 [tool.mypy]
-mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:services/model-gateway:services/context-service:services/agent-runtime:services/channel-gateway:services/eval-service:services/knowledge-service:services/memory-service:services/workflow-worker:services/audit-service:packs/merchant"
+mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:services/model-gateway:services/context-service:services/agent-runtime:services/channel-gateway:services/eval-service:services/knowledge-service:services/memory-service:services/workflow-worker:services/audit-service:services/finops-service:packs/merchant"
 explicit_package_bases = true
 strict = true
 [[tool.mypy.overrides]]

@@ -1,0 +1,12 @@
+route:
+  receiver: incidents
+  group_by: ["..."]     # one message per alert
+  group_wait: 0s
+  group_interval: 10s
+  repeat_interval: 1h
+receivers:
+  - name: incidents
+    webhook_configs:
+      - url: http://finops-service:8000/v1/alerts
+        send_resolved: true
+        http_config: {authorization: {credentials_file: /run/alert_key}}

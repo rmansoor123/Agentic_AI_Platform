@@ -71,6 +71,7 @@ services:
       DB_PW_MCP: ${DB_PW_MCP:?run make env}
       DB_PW_MOCK: ${DB_PW_MOCK:?run make env}
       DB_PW_SANDBOX: ${DB_PW_SANDBOX:?run make env}
+      DB_PW_FINOPS: ${DB_PW_FINOPS:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
@@ -154,6 +155,59 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  finops-service:
+    <<: *service
+    command: ["uvicorn", "finops_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_finops:${DB_PW_FINOPS:?run make env}@postgres:5432/platform
+      ALERT_KEY: ${ALERT_KEY:?run make env}
+    ports: ["127.0.0.1:${PORT_FINOPS:-18014}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *health
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=30d"]
+    environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
+    volumes: ["./deploy/prometheus:/etc/prometheus:ro", "promdata:/prometheus"]
+    ports: ["127.0.0.1:${PORT_PROMETHEUS:-18015}:9090"]
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"], interval: 5s, retries: 20}
+  alertmanager:
+    image: prom/alertmanager:v0.28.0
+    restart: unless-stopped
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
+    volumes: ["./deploy/alertmanager:/etc/alertmanager:ro"]
+    configs: [{source: alert_key, target: /run/alert_key}]
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"], interval: 5s, retries: 20}
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?run make env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"   # nothing about this machine is sent out
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      CONFIG_SHA: ${CONFIG_SHA:-}
+    volumes: ["./deploy/grafana/provisioning:/etc/grafana/provisioning:ro", "./deploy/grafana/dashboards:/dashboards:ro"]
+    ports: ["127.0.0.1:${PORT_GRAFANA:-18016}:3000"]
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"], interval: 5s, start_period: 30s, retries: 30}
   guardrail-service:
     <<: *service
     mem_limit: 1800m   # PII language model and the injection classifier
@@ -549,8 +603,11 @@ services:
       EVAL_URL: http://eval-service:8000
 networks:
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
+configs:
+  alert_key: {content: "${ALERT_KEY:?run make env}"}
 volumes:
   chdata:
+  promdata:
   miniodata:
   pgdata:
   redisdata:

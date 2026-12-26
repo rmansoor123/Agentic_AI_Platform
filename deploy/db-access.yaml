@@ -39,6 +39,20 @@ eval:
   tool_call_records: S
   cost_records: S
   guardrail_events: S
+finops:   # reads what the others recorded; the incident list is its own
+  runs: S
+  agents: S
+  agent_versions: S
+  cost_records: S
+  guardrail_events: S
+  tool_call_records: S
+  feedback_events: S
+  scorecards: S
+  approval_requests: S
+  kill_switches: S
+  incidents: SIU
+  audit_events: I
+  all_orgs(): X
 memory:
   memories: SIUD
   memory_history: SI

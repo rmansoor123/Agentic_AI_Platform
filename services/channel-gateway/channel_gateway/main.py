@@ -281,13 +281,14 @@ async def feedback(body: Feedback, claims: User, authorization: Auth) -> dict[st
         if not owned:
             raise PlatformError("NOT_FOUND", "no such conversation")
         await conn.execute(
-            "INSERT INTO feedback_events (org_id, event_id, trace_id, user_id, type, value) VALUES ($1,$2,$3,$4,$5,$6)",
+            "INSERT INTO feedback_events (org_id, event_id, trace_id, user_id, type, value, thumb) VALUES ($1,$2,$3,$4,$5,$6,$7)",
             claims.org_id,
             event_id,
             body.trace_id,
             claims.sub,
             body.type,
             await seal(conn, claims.org_id, claims.subtenant_id, checked["content"]["text"]),
+            body.value if body.type == "thumbs" and body.value in ("up", "down") else None,
         )
     return {"event_id": event_id}
 
