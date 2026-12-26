@@ -34,6 +34,8 @@ while time.time() < deadline:
             if restarts[name] >= 3:
                 subprocess.run([*compose, "logs", "--tail", "25", name])
                 sys.exit(f"{name} is crash-looping")
+        if state == "running" and not health and name not in ("otel-collector", "opa"):
+            sys.exit(f"{name} has no health check, so nobody would notice when it breaks")
         if not ok:
             bad[name] = f"{state} {health}"
     if seen and not bad:

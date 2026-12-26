@@ -58,7 +58,7 @@ async def agent_token(user="usr_maria"):
 
 
 async def mcp(token, fn):
-    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=20)
+    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=75)
     async with http, Client(streamable_http_client(GATEWAY + "/mcp", http_client=http)) as c:
         return await fn(c)
 

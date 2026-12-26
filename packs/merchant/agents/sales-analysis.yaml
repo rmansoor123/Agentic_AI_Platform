@@ -1,0 +1,83 @@
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: sales-analysis, org_id: org_demo, owner_team: merchant-insights, accountable_user: insights-pm@demo.example, cost_center: MI-500, pack: merchant}
+purpose:
+  goal: Answer merchants' questions about their sales with data analysis and plain explanations
+  in_scope: [sales trends, item performance, location comparisons, simple forecasts]
+  out_of_scope: [financial or tax advice, changing prices or menus]
+  audience: merchant_owner
+pattern:
+  template: research
+  flow:
+    - {id: sales, type: tool, tool: merchant-sales.get_sales_summary, args: {days: 35}, progress: Reading your sales}
+    - {id: items, type: tool, tool: merchant-sales.get_items}
+    - id: analysis   # the figures every answer rests on: fixed code, so they are the same each time
+      type: tool
+      tool: sandbox.run_analysis
+      progress: Comparing last week with the four weeks before
+      args:
+        data: {sales: "{sales}", items: "{items.items}"}
+        code: |
+          import pandas as pd
+          s = data["sales"]
+          df = pd.DataFrame(s["revenue_usd"], index=s["dates"])
+          def week(x): return x.iloc[-7:].sum(), x.iloc[:-7].sum() / (len(x) - 7) * 7
+          def pct(now, usual): return round((now / usual - 1) * 100, 1) if usual else 0.0
+          total = df.sum(axis=1)
+          now, usual = week(total)
+          recent = list(s["dates"][-7:])
+          places = {}
+          for name in df.columns:
+              a, b = week(df[name])
+              closed = [d for d in s["closed_days"].get(name, []) if d in recent]
+              places[name] = {"change_pct": pct(a, b), "change_usd": round(a - b, 2), "closed_dates": closed}
+          prices = pd.Series(s["sourdough_usd"], index=s["dates"])
+          out = {}
+          for item, days in s["out_of_stock_days"].items():
+              days = [d for d in days if d in recent]
+              if days: out[item] = {"dates": days, "lost_usd": round(prices[prices > 0].mean() * len(days), 2)}
+          w, h, top = 640, 220, float(total.max()) * 1.1
+          step = w / len(total)
+          bars = []
+          for i, v in enumerate(total):
+              color = "#c2410c" if i >= len(total) - 7 else "#64748b"
+              bars.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>' % (i * step + 1, h - 20 - v / top * 190, step - 3, v / top * 190, color))
+          labels = '<text x="4" y="216" font-size="12">%s</text><text x="560" y="216" font-size="12">%s</text>' % (s["dates"][0], s["dates"][-1])
+          chart = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220" font-family="sans-serif">%s%s</svg>' % ("".join(bars), labels)
+          result = {"last_week_usd": round(now, 2), "usual_week_usd": round(usual, 2), "change_pct": pct(now, usual), "change_usd": round(now - usual, 2),
+                    "locations": places, "closed_reason": s["closed_reason"], "out_of_stock": out}
+          def usd(x): return "$" + format(round(abs(x)), ",")
+          def way(x): return "below" if x < 0 else "above"
+          say = ["Last week you took %s, which is %s%% (%s) %s your usual week of %s." % (usd(now), abs(pct(now, usual)), usd(now - usual), way(now - usual), usd(usual))]
+          for name, p in places.items():
+              line = "%s: %s %s its usual week" % (name, usd(p["change_usd"]), way(p["change_usd"]))
+              if abs(p["change_usd"]) < 0.02 * usual: line = "%s: about as usual" % name
+              if p["closed_dates"]: line += ". It was closed on %s (%s)" % (" and ".join(p["closed_dates"]), s["closed_reason"])
+              say.append(line + ".")
+          for item, o in out.items():
+              say.append("%s was out of stock on %s, which cost about %s." % (item.capitalize(), ", ".join(o["dates"]), usd(o["lost_usd"])))
+          if not out and not any(p["closed_dates"] for p in places.values()): say.append("There was no closed day and no item out of stock.")
+          result["findings"] = say
+          print(chart)
+    - {id: code, type: agentic, prompt: code, tools: [], max_steps: 1, json: true, optional: true, show: []}
+    - {id: own_analysis, type: tool, tool: sandbox.run_analysis, args: {code: "{code.code}", data: {sales: "{sales}", items: "{items.items}"}}, when: {value: "{code.code}"}, optional: true}
+    - {id: explain, type: agentic, prompt: system, tools: [], max_steps: 1, show: [analysis, own_analysis], progress: Writing the explanation}
+    - {id: end, type: answer, text: "{explain}", title: "Sales per day, last week highlighted", image: "{analysis.printed}"}
+instructions: {prompts: {system: research-sales@1, code: research-code@1}}
+context: {budget_tokens: 12000}
+knowledge: {collections: [help-center]}
+memory: {types: [semantic], scopes: [user], blocked_categories: [pan, bank_account, ssn, health]}
+tools:
+  - merchant-sales.get_sales_summary
+  - merchant-sales.get_items
+  - sandbox.run_analysis: {timeout_s: 60, network: false}
+  - knowledge.search_knowledge
+models: {default: {capability: reasoning, tier: mid}, fallbacks: [mid-alt-provider], residency: US, budget_per_task_usd: 0.20}
+risk: {tier: L1, data_classes: [merchant_confidential], guardrail_profile: merchant-facing-standard}
+channels: {surfaces: [merchant_dashboard]}
+evals:
+  datasets: [research-golden@v1]
+  thresholds: {hard: {numbers_match_ground_truth: 1.0}, soft: {task_success: 0.9}}
+slos: {availability: 0.999, latency_p95_s: 45, quality_floor_helpfulness: 3.8}
+kpis: [questions_answered, merchant_rating]
+budgets: {monthly_usd: 300, warn_at: 0.8}

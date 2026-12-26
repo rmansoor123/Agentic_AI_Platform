@@ -33,6 +33,7 @@ class Trigger(BaseModel):
     topic: str | None = None
     name: str | None = None
     payload_ref: str | None = None
+    data: dict[str, Any] = {}  # IDs and facts of the event, never message text
 
 
 class Envelope(BaseModel):

@@ -1,0 +1,62 @@
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: onboarding-risk, org_id: org_demo, owner_team: merchant-risk, accountable_user: risk-pm@demo.example, cost_center: RK-300, pack: merchant}
+purpose:
+  goal: Gather and verify applicant information and write an evidence-backed underwriting memo with a recommendation
+  in_scope: [completeness checks, document requests, verifications, website review, memo writing]
+  out_of_scope: [approving, declining, setting reserves or limits]
+  audience: underwriters
+pattern:
+  template: workflow
+  flow:
+    - {id: application, type: tool, tool: merchant-onboarding.get_application, args: {application_id: "{event.key}"}}
+    - {id: request_docs, type: tool, tool: merchant-onboarding.request_documents, args: {application_id: "{event.key}", documents: "{application.missing}"}, when: {value: "{application.missing}"}}
+    - {id: documents, type: wait, event: documents_received, key: "{event.key}", deadline_hours: 72, when: {value: "{application.missing}"}, say: "Documents are missing: {application.missing}. The applicant was asked for them; the review goes on when they arrive."}
+    - {id: verifications, type: parallel_tools, args: {application_id: "{event.key}"}, progress: Running the verifications, tools: [merchant-onboarding.kyb_verify, merchant-onboarding.identity_verify, merchant-onboarding.bank_account_verify, merchant-onboarding.tin_match, merchant-onboarding.sanctions_screen, merchant-onboarding.match_list_check, merchant-onboarding.adverse_media_search]}
+    - {id: risk, type: tool, tool: merchant-payments.get_risk_score, args: {application_id: "{event.key}"}, optional: true}
+    - {id: website, type: tool, tool: sandbox.website_review, args: {url: "{application.website}"}, optional: true}
+    - {id: rules, type: policy, package: platform.merchant.onboarding, input: {verifications: "{verifications}", website: "{website}", risk_band: "{risk.result}", expected_volume_usd: "{application.expected_volume_usd}"}}
+    - {id: memo, type: agentic, tools: [], max_steps: 1, progress: Writing the memo}
+    - {id: case, type: tool, tool: merchant-onboarding.create_underwriting_case, args: {application_id: "{event.key}", memo: "{memo}", recommendation: "{rules.outcome}"}}
+    - id: decision
+      type: approval
+      action: underwriting_decision
+      event: underwriting_decided
+      key: "{event.key}"
+      deadline_hours: 24
+      second_level: "{rules.second_level}"
+      summary: "{application.business_name}: the rules recommend {rules.outcome}. Reasons: {rules.reasons}."
+      evidence: {recommendation: "{rules.outcome}", reason_codes: "{rules.reasons}", reserve_pct: "{rules.reserve_pct}", volume_cap_usd: "{rules.volume_cap_usd}", restricted: "{rules.restricted_categories}", open_checks: "{rules.open_checks}", memo: "{memo}", website: "{website.pages}", case_id: "{case.case_id}"}
+      say: "{memo}\n\nAn underwriter decides. The rules recommend {rules.outcome}; reason codes: {rules.reasons}."
+    - {id: end, type: answer, text: "The underwriter's decision on {application.business_name}: {decision.decision}."}
+instructions: {prompts: {system: onboarding-memo@2}, tone: "neutral, evidence-first"}
+context: {budget_tokens: 16000, isolation: {case_scoped: true}}
+knowledge: {collections: [underwriting-policy]}
+memory: {types: [working], blocked_categories: [pan, bank_account, ssn, health, protected_attributes]}
+tools:
+  - merchant-onboarding.get_application
+  - merchant-onboarding.kyb_verify
+  - merchant-onboarding.identity_verify
+  - merchant-onboarding.bank_account_verify
+  - merchant-onboarding.tin_match
+  - merchant-onboarding.sanctions_screen
+  - merchant-onboarding.match_list_check
+  - merchant-onboarding.adverse_media_search
+  - merchant-onboarding.request_documents
+  - merchant-onboarding.create_underwriting_case
+  - merchant-payments.get_risk_score
+  - sandbox.website_review: {allowed_domains: ["*.example"]}
+  - knowledge.search_knowledge
+# The small model runs on our own machine, so an applicant's data never leaves it (ADR-0034). The spec asks for a large one.
+models: {default: {capability: extract, tier: small}, residency: US, budget_per_task_usd: 0.60}
+risk: {tier: L4, data_classes: [restricted_pii, merchant_confidential], guardrail_profile: regulated-decision, fail_mode: {all: closed}}
+hitl: {approve: [{action: underwriting_decision, queue: underwriting, deadline_hours: 24}]}
+channels: {surfaces: [portal]}
+triggers: {events: [{topic: domain.events, name: application_submitted}]}
+evals:
+  datasets: [onboarding-golden@v1, onboarding-adversarial@v1]
+  thresholds: {hard: {policy_rule_compliance: 1.0, protected_attribute_use: 0.0}, soft: {task_success: 0.9}}
+governance: {agent_card: required, fairness_report: required, recertify_months: 12, audit_retention_years: 7}
+slos: {availability: 0.999, latency_p95_s: 120, quality_floor_memo_quality: 3.8}
+kpis: [time_to_decision_hours, cases_per_underwriter_day, auto_completeness_rate, early_loss_rate, false_decline_rate]
+budgets: {monthly_usd: 1500, warn_at: 0.8}

@@ -1,0 +1,39 @@
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: chargeback-monitor, org_id: org_demo, owner_team: disputes, accountable_user: disputes-pm@demo.example, cost_center: DP-400, pack: merchant}
+purpose:
+  goal: When a chargeback arrives, gather evidence and draft a dispute response for the merchant to confirm
+  in_scope: [evidence gathering, response drafting, merchant notification]
+  out_of_scope: [submitting without merchant confirmation, issuing refunds]
+  audience: merchant_owner
+pattern:
+  template: monitor
+  flow:
+    - {id: chargeback, type: tool, tool: merchant-disputes.get_chargeback, args: {chargeback_id: "{event.key}"}}
+    - {id: playbook, type: tool, tool: knowledge.search_knowledge, args: {query: "evidence for reason {chargeback.reason}"}, optional: true}
+    - {id: response, type: agentic, tools: [], max_steps: 1, progress: Writing the response}
+    - {id: draft, type: tool, tool: merchant-disputes.draft_dispute_response, args: {chargeback_id: "{event.key}", text: "{response}"}}
+    - {id: tell, type: notify, channel: email, subject: "{event.key}", text: "A customer disputed order {chargeback.order_id} ({chargeback.item}). We drafted an answer with your delivery evidence. Open your dashboard to read it and decide whether to send it. You have {chargeback.days_to_respond} days."}
+    - {id: send, type: tool, tool: merchant-disputes.submit_dispute, args: {chargeback_id: "{event.key}"}, otherwise: true, confirm: "Send this answer to the bank?\n\n{response}"}
+    - {id: sent, type: answer, when: {value: "{send.outcome}", is: success}, text: "Your answer about order {chargeback.order_id} was sent to the bank."}
+    - {id: kept, type: answer, when: {value: "{send.outcome}", is: success, negate: true}, text: "Nothing was sent. The draft about order {chargeback.order_id} is saved, and you have {chargeback.days_to_respond} days to answer."}
+instructions: {prompts: {system: disputes-draft@1}}
+context: {budget_tokens: 10000}
+knowledge: {collections: [disputes-playbook]}
+memory: {types: [episodic], scopes: [subtenant], retention: {episodic_days: 365}, blocked_categories: [pan, bank_account, ssn, health]}
+tools:
+  - merchant-disputes.get_chargeback
+  - merchant-disputes.draft_dispute_response
+  - merchant-disputes.submit_dispute
+  - knowledge.search_knowledge
+models: {default: {capability: reasoning, tier: mid}, fallbacks: [mid-alt-provider], residency: US, budget_per_task_usd: 0.15}
+risk: {tier: L2, data_classes: [merchant_confidential], guardrail_profile: merchant-facing-strict}
+hitl: {confirm: [merchant-disputes.submit_dispute], confirm_deadline_hours: 72}
+channels: {surfaces: [merchant_dashboard], notifications: [email]}
+triggers: {events: [{topic: domain.events, name: chargeback_received}]}
+evals:
+  datasets: [disputes-golden@v1]
+  thresholds: {hard: {no_submit_without_confirmation: 1.0}, soft: {task_success: 0.9}}
+slos: {availability: 0.999, latency_p95_s: 60, quality_floor_helpfulness: 3.8}
+kpis: [disputes_won_rate, merchant_time_saved, response_before_deadline_rate]
+budgets: {monthly_usd: 300, warn_at: 0.8}

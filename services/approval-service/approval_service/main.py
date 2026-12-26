@@ -52,6 +52,8 @@ class CreateRequest(BaseModel):
     step_up: bool = False
     subject_key: str | None = None  # what is being decided, such as a case number; one request per subject
     evidence: dict[str, Any] = {}
+    deadline_hours: float | None = Field(default=None, gt=0, le=72)  # for confirm
+    levels: Literal[1, 2] = 1  # how many different reviewers must agree
 
 
 @app.post("/v1/requests", status_code=201)
@@ -60,7 +62,7 @@ async def create(
 ) -> dict[str, Any]:
     if not claims.actor:
         raise PlatformError("FORBIDDEN", "only an agent acting for a user can ask")
-    queue, minutes = None, 15.0
+    queue, minutes = None, (body.deadline_hours or 0.25) * 60
     if body.type == "approve":
         version = await services.call(
             "GET", "REGISTRY", f"/v1/versions/{claims.actor}", authorization.split(" ", 1)[1]
@@ -75,8 +77,8 @@ async def create(
     async with db.tx(claims.org_id) as conn:
         row = await conn.fetchrow(
             "INSERT INTO approval_requests (org_id, request_id, subtenant_id, trace_id, type, user_id,"  # noqa: S608
-            " version_id, tool, action_hash, summary, step_up, queue, subject_key, evidence, deadline)"
-            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now() + make_interval(secs => $15))"
+            " version_id, tool, action_hash, summary, step_up, queue, subject_key, evidence, deadline, levels)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now() + make_interval(secs => $15), $16)"
             f" ON CONFLICT DO NOTHING RETURNING {FIELDS}",
             claims.org_id,
             new_id("apr"),
@@ -93,6 +95,7 @@ async def create(
             body.subject_key,
             json.dumps(body.evidence),
             minutes * 60,
+            body.levels,
         ) or await conn.fetchrow(  # asked before, for example by a run that was recovered
             f"SELECT {FIELDS} FROM approval_requests WHERE queue=$1 AND subject_key=$2 AND subtenant_id IS NOT DISTINCT FROM $3",  # noqa: S608
             queue,
@@ -129,9 +132,24 @@ async def pending(queue: str, claims: Caller) -> list[dict[str, Any]]:
         raise PlatformError("FORBIDDEN", "you do not review this queue")
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
-            "SELECT request_id, tool, summary, subject_key, evidence, subtenant_id, deadline, created_at FROM approval_requests"
+            "SELECT request_id, tool, summary, subject_key, evidence, subtenant_id, deadline, created_at, levels, first_approver FROM approval_requests"
             " WHERE type='approve' AND queue=$1 AND status='pending' AND deadline > now() ORDER BY created_at DESC LIMIT 50",
             queue,
+        )
+    return [dict(r) | {"evidence": json.loads(r["evidence"])} for r in rows]
+
+
+@app.get("/v1/labels/{action}")
+async def labels(action: str, claims: Caller) -> list[dict[str, Any]]:
+    """What reviewers decided beside what the agent recommended: training and test data for later versions (TRUST-F12)."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT request_id, subject_key, summary, evidence, status AS decision, note, version_id, updated_at AS decided_at"
+            " FROM approval_requests WHERE type='approve' AND tool=$1 AND status IN ('approved','rejected')"
+            " AND queue NOT LIKE 'sandbox:%' ORDER BY updated_at DESC LIMIT 1000",
+            action,
         )
     return [dict(r) | {"evidence": json.loads(r["evidence"])} for r in rows]
 
@@ -162,6 +180,24 @@ async def decide(request_id: str, body: DecideRequest, claims: Caller) -> dict[s
             raise PlatformError("NOT_FOUND", "no pending request to decide")
         if r["step_up"] and body.decision == "approved" and not claims.recently_verified():
             raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to approve this")
+        if (
+            r["levels"] == 2
+            and body.decision == "approved"
+            and not repeat
+            and r["first_approver"] != claims.sub
+        ):
+            if r["first_approver"] is None:  # half way: it stays in the queue for a second person
+                await conn.execute(
+                    "UPDATE approval_requests SET first_approver=$1, note=$2, updated_at=now() WHERE request_id=$3",
+                    claims.sub,
+                    body.note,
+                    request_id,
+                )
+                return {k: r[k] for k in r.keys() if k in FIELDS.split(", ")} | {
+                    "status": "needs_second_approval"
+                }
+        elif r["levels"] == 2 and body.decision == "approved" and not repeat:
+            raise PlatformError("FORBIDDEN", "a second person must approve this")
         if not repeat:
             await conn.execute(
                 "UPDATE approval_requests SET status=$1, decided_by=$2, note=$3, updated_at=now() WHERE request_id=$4",

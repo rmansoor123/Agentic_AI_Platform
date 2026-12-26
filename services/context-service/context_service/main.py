@@ -16,6 +16,7 @@ from common.tenancy import TenantDB, UniqueViolation, owned_session
 from common.vault import seal_json, unseal_json
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
+from schemas.definition import tools_for
 from telemetry.setup import span
 
 from context_service.assemble import OverBudget, assemble, tokens
@@ -91,7 +92,7 @@ async def assemble_context(
         )
     if template is None:
         raise PlatformError("NOT_FOUND", f"prompt {ref} is not in the registry or not approved")
-    allowed = definition["pattern"]["graph"]["branches"].get(body.branch, {}).get("tools", [])
+    allowed = tools_for(definition, body.branch)
     tools = [
         {k: g[k] for k in ("name", "description", "input_schema")}
         for g in version["grants"]
@@ -99,14 +100,18 @@ async def assemble_context(
     ]
     recipe = definition["context"]
     token = authorization.split(" ", 1)[1]
-    forbidden = vocabulary().forbidden(recipe.get("isolation", {}).get(body.branch, []))
+    forbidden = vocabulary().forbidden(
+        rules if isinstance(rules := recipe.get("isolation", {}).get(body.branch), list) else []
+    )
     steps, results = body.state.messages, body.state.tool_results
     with span("assemble_context", body.step):
         memories, knowledge, dropped = await candidates(
             services, token, body.query, body.session_id, recipe.get("sources", {}).get(body.branch, {}),
             forbidden, live_topics(steps, results),
         )  # fmt: skip
-        hints = definition["models"]["router"] | {"run_id": body.run_id, "trace_id": body.trace_id}
+        chosen = definition["models"]
+        summarizer = chosen.get("router") or chosen.get("extraction") or chosen["default"]
+        hints = summarizer | {"run_id": body.run_id, "trace_id": body.trace_id}
         after = recipe.get("compression", {}).get("history_summary_after_turns", 10)
         summary, history = await compress(
             db, services, token, claims, body.session_id, body.history, after, hints

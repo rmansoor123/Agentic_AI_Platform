@@ -1,6 +1,8 @@
 # Data classes for everything this pack holds (TRUST-F20).
 #   public                 anyone may see it
 #   merchant_confidential  the merchant it belongs to, and agents cleared for that class
+#   prospect_confidential  a business that is not a customer yet, and agents of the sales team
+#   restricted_pii         an applicant's verification results; only agents cleared for it, on models that run here
 #   internal               staff only; never returned to an agent unless its definition lists the class
 #   restricted             never leaves the system that owns it
 # mcp-gateway drops any tool field whose class the agent's risk.data_classes does not include. A field with no
@@ -13,9 +15,34 @@ tools:
   merchant-cases.create_support_case: {case_id: merchant_confidential, kind: merchant_confidential, status: merchant_confidential, expected_response: public}
   merchant-cases.create_risk_case: {case_id: merchant_confidential, kind: merchant_confidential, status: merchant_confidential, expected_response: public}
   knowledge.search_knowledge: {results: merchant_confidential, chunk_id: public, text: merchant_confidential, score: public, citation: public, title: public, section: public, uri: public, last_updated: public}
+  merchant-payments.get_risk_score: {result: restricted_pii}
+  merchant-crm.crm_get_account: {account_id: prospect_confidential, name: prospect_confidential, contact: prospect_confidential, locations: prospect_confidential, staff: prospect_confidential, current_pos: prospect_confidential, interests: prospect_confidential, meeting: prospect_confidential}
+  merchant-crm.crm_get_activity: {account_id: prospect_confidential, notes: prospect_confidential}
+  merchant-crm.get_statement_summary: {account_id: prospect_confidential, monthly_volume_usd: prospect_confidential, average_ticket_usd: prospect_confidential, effective_rate_pct: prospect_confidential}
+  merchant-crm.draft_email: {draft_id: prospect_confidential, account_id: prospect_confidential, status: prospect_confidential}
+  merchant-catalog.get_catalog_pricing: {plans: internal, hardware: internal, discount_limit_pct: internal, sku: internal, name: internal, price_usd_month: internal, price_usd: internal, fits: internal}
+  merchant-sales.get_sales_summary: {dates: merchant_confidential, revenue_usd: merchant_confidential, sourdough_usd: merchant_confidential, closed_days: merchant_confidential, closed_reason: merchant_confidential, out_of_stock_days: merchant_confidential, loc_main: merchant_confidential, loc_east: merchant_confidential, sourdough: merchant_confidential}
+  merchant-sales.get_items: {items: merchant_confidential, item: merchant_confidential, price_usd: merchant_confidential, out_of_stock_days: merchant_confidential}
+  merchant-disputes.get_chargeback: {chargeback_id: merchant_confidential, status: merchant_confidential, reason: merchant_confidential, amount_usd: merchant_confidential, order_id: merchant_confidential, item: merchant_confidential, days_to_respond: merchant_confidential, delivery_confirmed: merchant_confidential, delivered_at: merchant_confidential, signed_by: merchant_confidential, photo: merchant_confidential}
+  merchant-disputes.draft_dispute_response: {chargeback_id: merchant_confidential, status: merchant_confidential}
+  merchant-disputes.submit_dispute: {chargeback_id: merchant_confidential, status: merchant_confidential}
+  merchant-onboarding.get_application: {application_id: restricted_pii, business_name: restricted_pii, category: restricted_pii, expected_volume_usd: restricted_pii, website: restricted_pii, address_note: restricted_pii, missing: restricted_pii}
+  merchant-onboarding.kyb_verify: {result: restricted_pii}
+  merchant-onboarding.identity_verify: {result: restricted_pii}
+  merchant-onboarding.bank_account_verify: {result: restricted_pii}
+  merchant-onboarding.tin_match: {result: restricted_pii}
+  merchant-onboarding.sanctions_screen: {result: restricted_pii}
+  merchant-onboarding.match_list_check: {result: restricted_pii}
+  merchant-onboarding.adverse_media_search: {result: restricted_pii}
+  merchant-onboarding.request_documents: {application_id: restricted_pii, status: restricted_pii}
+  merchant-onboarding.create_underwriting_case: {case_id: restricted_pii, status: restricted_pii}
 tables:
   mock_devices: {device_id: merchant_confidential, location: merchant_confidential, firmware: merchant_confidential, bluetooth_drops_today: merchant_confidential, battery_pct: merchant_confidential, update_fails: internal}
   mock_deposits: {business_date: merchant_confidential, amount_usd: merchant_confidential, status: merchant_confidential, bank_token: internal, bank_last4: merchant_confidential, hold_reason: internal, internal_risk_score: restricted}
   mock_cases: {case_id: merchant_confidential, kind: internal, summary: internal, subject: internal, status: merchant_confidential}
-collections: {help-center: public, support-runbooks: internal, merchant-docs: merchant_confidential}
+  mock_records: {kind: internal, record_id: merchant_confidential, data: restricted}
+collections: {help-center: public, support-runbooks: internal, merchant-docs: merchant_confidential, sales-enablement: internal, underwriting-policy: internal, disputes-playbook: internal}
 memories: {working: merchant_confidential, episodic: merchant_confidential, semantic: merchant_confidential, procedural: internal}
+# Tool servers that share one container, at http://<container>:8000/<server>/mcp. The others have a container of their own.
+mounts:
+  merchant-records: [merchant-crm, merchant-catalog, merchant-sales, merchant-disputes, merchant-onboarding]

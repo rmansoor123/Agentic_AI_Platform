@@ -101,9 +101,9 @@ services:
     image: openpolicyagent/opa:1.0.0-static
     restart: unless-stopped
     mem_limit: 128m
-    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies"]
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies", "/pack-policies"]
     environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
-    volumes: ["./policies/platform:/policies:ro"]
+    volumes: ["./policies/platform:/policies:ro", "./packs/merchant/policies:/pack-policies:ro"]
     # No shell in the image; policy-service's health check covers it.
   registry-service:
     <<: *service
@@ -310,6 +310,7 @@ services:
       DATABASE_URL: postgresql://svc_runtime:${DB_PW_RUNTIME:?run make env}@postgres:5432/platform
       TENANT_KEK: ${TENANT_KEK:?run make env}
       REDIS_URL: redis://redis:6379/0
+      POLICY_URL: http://policy-service:8000
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
       APPROVAL_URL: http://approval-service:8000
@@ -349,6 +350,7 @@ services:
       FINOPS_URL: http://finops-service:8000
       EVAL_URL: http://eval-service:8000
       MEMORY_URL: http://memory-service:8000
+      WORKER_KEY: ${SVC_KEY_WORKER}
     ports: ["127.0.0.1:${PORT_CHANNEL:-18000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -489,6 +491,7 @@ services:
       KAFKA_BROKERS: redpanda:9092
       TEMPORAL_ADDRESS: temporal:7233
       RUNTIME_URL: http://agent-runtime:8000
+      CHANNEL_URL: http://channel-gateway:8000
       EVAL_URL: http://eval-service:8000
       FINOPS_URL: http://finops-service:8000
     depends_on:
@@ -626,6 +629,62 @@ services:
       mock-domain-apis: {condition: service_healthy}
       sandbox-domain-apis: {condition: service_healthy}
     healthcheck: *health
+  merchant-records:   # sales, CRM, catalog, disputes and onboarding: five servers in one container
+    <<: *service
+    command: ["uvicorn", "merchant_mcp.records:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MCP_SERVERS: merchant-crm,merchant-catalog,merchant-sales,merchant-disputes,merchant-onboarding
+      MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
+    networks: [tools]
+    depends_on:
+      mock-domain-apis: {condition: service_healthy}
+      sandbox-domain-apis: {condition: service_healthy}
+    healthcheck: *health
+  sandbox-runner:   # runs code that a model wrote: no network, nothing to write to but its own memory (ADR-0033)
+    build: services/sandbox-runner
+    image: agent-platform-sandbox:dev
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: ["/work:size=128m,mode=755"]
+    volumes: ["sandbox:/run/sandbox"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 256
+    healthcheck:   # runs one real job
+      test: ["CMD", "python", "-I", "/runner.py", "check"]
+      interval: 10s
+      start_period: 5s
+      retries: 6
+  sandbox-tools:
+    <<: *service
+    command: ["uvicorn", "sandbox_tools.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      SANDBOX_SOCKET: /run/sandbox/runner.sock
+      SITES: "[a-z0-9-]+[.]example"
+    volumes: ["sandbox:/run/sandbox:ro"]
+    networks: [tools, web]
+    depends_on: {sandbox-runner: {condition: service_started}}
+    healthcheck: *health
+  merchant-web:   # made-up websites of applicants
+    <<: *service
+    command: ["uvicorn", "merchant_web.main:app", "--host", "0.0.0.0", "--port", "80"]
+    user: root   # port 80, on a network that only sandbox-tools shares
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1/healthz', timeout=2)"]
+      interval: 5s
+      start_period: 5s
+      retries: 6
+    networks:
+      web: {aliases: [riverside-tacos.example, northstar-trading.example, clean-bakery.example, planted.example, redirect.example]}
   seed:
     <<: *service
     restart: "no"
@@ -639,10 +698,12 @@ services:
       KNOWLEDGE_URL: http://knowledge-service:8000
       EVAL_URL: http://eval-service:8000
 networks:
+  web: {internal: true}     # the only network from which the website tool reads pages (TOOL-F15)
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
 configs:
   alert_key: {content: "${ALERT_KEY:?run make env}"}
 volumes:
+  sandbox:
   chdata:
   promdata:
   miniodata:

@@ -202,7 +202,14 @@ def test_every_field_in_the_pack_has_a_data_class():
     import re
 
     manifest = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())
-    known = {"public", "merchant_confidential", "internal", "restricted"}
+    known = {
+        "public",
+        "merchant_confidential",
+        "prospect_confidential",
+        "restricted_pii",
+        "internal",
+        "restricted",
+    }
     assert {c for part in ("tools", "tables") for f in manifest[part].values() for c in f.values()} <= known
     for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
         assert set(tool["output_fields"]) <= set(manifest["tools"][tool["name"]]), tool["name"]
@@ -213,7 +220,7 @@ def test_every_field_in_the_pack_has_a_data_class():
             r"ADD COLUMN (\w+)", "".join(re.findall(rf"ALTER TABLE {table} (.*?);", sql, re.S))
         )
         columns = set(
-            re.findall(r"(?:^|,)\s*(\w+) (?:text|int|numeric|date|boolean|timestamptz)\b", body)
+            re.findall(r"(?:^|,)\s*(\w+) (?:text|int|numeric|date|boolean|timestamptz|jsonb)\b", body)
         ) | set(added)
         assert columns - housekeeping == set(manifest["tables"][table]), table
     assert set(manifest["collections"]) == {
@@ -230,6 +237,12 @@ def test_fields_above_the_agents_clearance_are_dropped():
     result = {"a": 1, "b": 2, "items": [{"a": 1, "c": 3, "unlabelled": 4}]}
     assert visible(result, classes, {"public"}) == {"a": 1, "items": [{"a": 1}]}
     assert visible(result, classes, {"public", "internal"})["b"] == 2
+    computed = {"r": {"any": {"name": 1}}, "s": {"any": 1}}
+    assert visible(computed, {"r.*": "public", "s": "public"}, {"public"}) == {
+        "r": {"any": {"name": 1}},
+        "s": {},
+    }
+    assert visible(computed, {"r.*": "restricted"}, {"public"}) == {}
 
 
 @pytest.mark.req("TRUST-F29")

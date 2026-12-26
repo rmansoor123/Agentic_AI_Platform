@@ -41,6 +41,12 @@ async def get_deposit_status(ctx: Context) -> dict[str, Any]:
     return await call(ctx, "GET", "/deposits/latest")
 
 
+async def get_risk_score(application_id: str, ctx: Context) -> dict[str, Any]:
+    return await call(
+        ctx, "POST", "/tools/merchant-payments.get_risk_score", {"application_id": application_id}
+    )
+
+
 async def create_support_case(summary: str, ctx: Context) -> dict[str, Any]:
     return await call(ctx, "POST", "/cases", {"kind": "support", "summary": summary})
 
@@ -51,7 +57,7 @@ async def create_risk_case(summary: str, ctx: Context) -> dict[str, Any]:
 
 SERVERS: dict[str, list[Any]] = {
     "devices": [get_device_health, restart_device, push_firmware_update],
-    "payments": [get_deposit_status],
+    "payments": [get_deposit_status, get_risk_score],
     "cases": [create_support_case, create_risk_case],
 }
 for fn in SERVERS[NAME]:

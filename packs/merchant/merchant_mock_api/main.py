@@ -14,8 +14,10 @@ from common.events import Publisher, consume
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ulid import ULID
+
+from merchant_mock_api import records
 
 db: TenantDB
 events: Publisher
@@ -130,6 +132,41 @@ async def deposit(claims: Annotated[Claims, tool("merchant-payments.get_deposit_
     }
 
 
+@app.post("/tools/{name}")
+async def record_tool(
+    name: str, args: dict[str, Any], claims: Annotated[Claims, tool(*records.TOOLS)]
+) -> dict[str, Any]:
+    if name not in records.TOOLS or claims.scopes != [tool_scope(name)]:
+        raise PlatformError("FORBIDDEN", "this token does not cover this tool")
+    async with db.tx(claims.org_id) as conn:
+        return await records.TOOLS[name](conn, claims, args)
+
+
+class CoreEvent(BaseModel):
+    """What a core system announces. user_id: whom it concerns; the agent acts for this person."""
+
+    name: str = Field(pattern=r"^[a-z_]+$")
+    key: str = Field(min_length=1, max_length=100)
+    subtenant_id: str | None = None
+    user_id: str | None = None
+    occurs_at: float | None = None  # for something that lies ahead, such as a meeting
+    data: dict[str, Any] = {}
+
+
+@app.post("/events", status_code=202)
+async def announce(body: CoreEvent, claims: Caller) -> dict[str, str]:
+    """Plays the core systems in the demo (dev only)."""
+    if env("FIXTURES", "false") != "true" or "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("NOT_FOUND", "not found")
+    if body.name == "documents_received":
+        async with db.tx(claims.org_id) as conn:
+            app_ = await records.get(conn, claims, "application", body.key)
+            await records.put(conn, claims.org_id, "", "application", body.key, app_ | {"missing": []})
+    event = body.model_dump() | {"org_id": claims.org_id, "occurred_at": time.time()}
+    await events.publish("domain.events", event)
+    return {"status": "sent"}
+
+
 class CaseIn(BaseModel):
     kind: Literal["support", "risk"]
     summary: str
@@ -202,6 +239,19 @@ async def on_decision(event: dict[str, Any]) -> None:
     """The core system carries out what a reviewer decided. The agent never does."""
     if event["queue"] == "risk-review" and event["action"] == "risk_hold_decision":
         await close_case(event["org_id"], event["key"], release=event["decision"] == "approved")
+    if event["action"] == "underwriting_decision":
+        async with db.tx(event["org_id"]) as conn:
+            row = await conn.fetchrow(
+                "UPDATE mock_records SET data = data || jsonb_build_object('status', $2::text), updated_at=now()"
+                " WHERE kind='application' AND record_id=$1 RETURNING subtenant_id",
+                event["key"],
+                event["decision"],
+            )
+        if row:
+            await events.publish("domain.events", {
+                "org_id": event["org_id"], "name": "underwriting_decided", "key": event["key"],
+                "occurred_at": time.time(), "data": {"decision": event["decision"]},
+            })  # fmt: skip
 
 
 class ShopState(BaseModel):
@@ -218,8 +268,18 @@ class ShopState(BaseModel):
 
 class Fixture(BaseModel):
     subtenant_id: str = Field(pattern=r"^mer_ev_[a-z0-9_]+$")  # can never touch a demo merchant
-    scenario: Literal["SCN-SHOP"]  # one reader, dev_reader, and yesterday's deposit
-    overrides: ShopState
+    scenario: (
+        str  # SCN-SHOP: one reader, dev_reader, and yesterday's deposit. The others are in scenarios.yaml
+    )
+    overrides: dict[str, Any] = {}
+
+    @model_validator(mode="after")
+    def known(self) -> "Fixture":
+        if self.scenario == "SCN-SHOP":
+            ShopState.model_validate(self.overrides)
+        elif self.scenario not in records.scenarios():
+            raise ValueError("no such scenario")
+        return self
 
 
 @app.post("/fixtures", status_code=201)
@@ -227,25 +287,31 @@ async def fixture(f: Fixture, claims: Caller) -> dict[str, str]:
     """The state one eval case starts from. Exists only in the sandbox."""
     if not SANDBOX or "platform_admin" not in claims.roles:
         raise PlatformError("NOT_FOUND", "not found")
+    if f.scenario != "SCN-SHOP":
+        async with db.tx(claims.org_id) as conn:
+            for r in records.records_of(f.scenario, f.overrides):
+                await records.put(conn, claims.org_id, f.subtenant_id, r["kind"], r["id"], r["data"])
+        return {"subtenant_id": f.subtenant_id}
+    shop = ShopState.model_validate(f.overrides)
     async with db.tx(claims.org_id) as conn:
-        org, held = claims.org_id, f.overrides.deposit == "HELD"
+        org, held = claims.org_id, shop.deposit == "HELD"
         await conn.execute(
             "INSERT INTO mock_devices (org_id, subtenant_id, device_id, location, firmware, bluetooth_drops_today, battery_pct, update_fails)"
             " VALUES ($1,$2,'dev_reader',$3,$4,$5,$6,$7)",
             org,
             f.subtenant_id,
-            f.overrides.location,
-            f.overrides.firmware,
-            f.overrides.drops,
-            f.overrides.battery,
-            f.overrides.update_fails,
+            shop.location,
+            shop.firmware,
+            shop.drops,
+            shop.battery,
+            shop.update_fails,
         )
         await conn.execute(
             "INSERT INTO mock_deposits (org_id, subtenant_id, business_date, amount_usd, status, hold_reason, internal_risk_score, bank_token, bank_last4)"
             " VALUES ($1,$2,current_date - 1,912.40,$3,$4,$5,'tok_bank_eval','4321')",
             org,
             f.subtenant_id,
-            f.overrides.deposit,
+            shop.deposit,
             "RISK_REVIEW" if held else None,
             0.71 if held else 0.05,
         )

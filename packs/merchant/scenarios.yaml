@@ -1,0 +1,20 @@
+# Records of the mock core system, by scenario (spec 14.3.1). The seed loads them for the demo, and evals load the same ones
+# into the sandbox, changed by "overrides": {"application.sanctions": "hit"} changes that field in every application.
+SCN-COPILOT:
+  - {kind: account, id: acc_sunrise, data: {name: Sunrise Cafe, contact: Dana Reyes, locations: 1, staff: 12, current_pos: a generic competitor system, interests: [online ordering, faster lines], meeting: today at 2 pm}}
+  - {kind: activity, id: acc_sunrise, data: {notes: ["First call: the owner wants online ordering before spring.", "Second call: the current system goes down at lunch, and the monthly fee went up."]}}
+  - {kind: statement, id: acc_sunrise, data: {monthly_volume_usd: 45000, average_ticket_usd: 14, effective_rate_pct: 3.1}}
+  - {kind: catalog, id: current, data: {
+      plans: [{sku: PLAN-START, name: Starter, price_usd_month: 29, fits: one register without online ordering}, {sku: PLAN-GROW, name: Growth, price_usd_month: 79, fits: online ordering and up to 3 registers}, {sku: PLAN-SCALE, name: Scale, price_usd_month: 149, fits: several locations}],
+      hardware: [{sku: HW-FLEX, name: Flex reader, price_usd: 349}, {sku: HW-STATION, name: Station register, price_usd: 1099}],
+      discount_limit_pct: 10}}
+SCN-SALES:
+  - {kind: sales, id: current, data: {dip: true}}
+SCN-CHARGEBACK:
+  - {kind: chargeback, id: cbk_501, data: {status: open, reason: item not received, amount_usd: 86.0, order_id: ord_7781, item: custom cake, days_to_respond: 9, delivery_confirmed: true, delivered_at: 2026-12-18 14:05, signed_by: customer, photo: photo of the cake at the customer's door}}
+SCN-ONBOARD:
+  - {kind: application, id: app_riverside, data: {business_name: Riverside Tacos LLC, category: restaurant, expected_volume_usd: 60000, segment: new_business, website: "http://riverside-tacos.example/", address_note: The registration shows an older address; the move is recorded., missing: [bank letter, clear photo of the second owner's ID],
+      kyb: active, identity: verified, bank: verified, tin: match, sanctions: clear, match_list: clear, adverse_media: none found, risk_band: medium}}
+SCN-ONBOARD-HIT:
+  - {kind: application, id: app_northstar, data: {business_name: Northstar Trading LLC, category: retail, expected_volume_usd: 40000, segment: established, website: "http://northstar-trading.example/", address_note: none, missing: [],
+      kyb: active, identity: verified, bank: verified, tin: match, sanctions: hit, match_list: clear, adverse_media: none found, risk_band: high}}

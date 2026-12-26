@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from fnmatch import fnmatchcase
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import httpx2
@@ -32,6 +35,7 @@ from mcp_gateway.breaker import Breaker
 from mcp_gateway.idempotency import Idempotency
 from mcp_gateway.visible import visible
 
+log = logging.getLogger("mcp-gateway")
 db: TenantDB
 http: httpx.AsyncClient
 idem: Idempotency
@@ -89,14 +93,17 @@ async def list_tools(ctx: Any, _: Any) -> t.ListToolsResult:
             t.Tool(name=g["name"], description=g["description"], input_schema=g["input_schema"])
             for g in version["grants"]
             if g["name"] not in version["disabled_tools"]
+            and (claims.limits is None or g["name"] in claims.limits)
         ]
     )
 
 
 async def invoke(grant: dict[str, Any], args: dict[str, Any], token: str) -> dict[str, Any]:
-    auth = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=10)
+    # Analysis code may need longer than a lookup. The definition says so, up to a minute.
+    limit = min(grant["constraints"].get("timeout_s") or 10, 60)
+    auth = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=limit)
     async with auth, Client(streamable_http_client(grant["server_url"], http_client=auth)) as mcp:
-        result = await mcp.call_tool(grant["name"].split(".", 1)[1], args, read_timeout_seconds=10)
+        result = await mcp.call_tool(grant["name"].split(".", 1)[1], args, read_timeout_seconds=limit)
     if result.is_error or not isinstance(result.structured_content, dict):
         raise PlatformError("UPSTREAM_ERROR", "the tool reported an error")
     return {k: v for k, v in result.structured_content.items() if k in grant["output_fields"]}
@@ -141,7 +148,7 @@ async def too_many(claims: Claims, tool: str, limit: int) -> bool:
 
 
 async def run(
-    name: str, args: dict[str, Any], meta: dict[str, Any], claims: Claims, token: str
+    name: str, args: dict[str, Any], meta: dict[str, Any], claims: Claims, token: str, warnings: list[str]
 ) -> dict[str, Any]:
     """Returns {"outcome": ..., ...}; the outcome names are the contract in spec 6.1."""
     for field, actual in (
@@ -154,8 +161,10 @@ async def run(
             return {"outcome": "denied", "reasons": [f"{field}_mismatch"]}
     version = await version_of(claims, token)
     grant = next((g for g in version["grants"] if g["name"] == name), None)
-    if grant is None:
+    if grant is None or (claims.limits is not None and name not in claims.limits):
         return {"outcome": "denied", "reasons": ["not_granted"]}
+    if grant["deprecated"]:
+        warnings.append(f"{name}@{grant['version']} is deprecated: {grant['deprecated']}")
     if name in version["disabled_tools"]:
         return {"outcome": "denied", "reasons": ["tool_disabled"]}
     if await too_many(claims, name, grant["constraints"].get("max_per_minute", TOOL_PER_MINUTE)):
@@ -166,6 +175,10 @@ async def run(
     ]
     if errors:
         return {"outcome": "invalid_arguments", "errors": errors}
+    if domains := grant["constraints"].get("allowed_domains"):
+        host = urlsplit(str(args.get("url", ""))).hostname or ""
+        if not any(fnmatchcase(host, d) for d in domains):
+            return {"outcome": "denied", "reasons": ["domain_not_allowed"]}
     if args:  # before the action is fingerprinted, so a confirmation covers exactly what will run
         screened = await guard("pre_tool", args, claims, token, version, meta.get("trace_id"))
         if screened is None:
@@ -244,6 +257,7 @@ async def run(
                 "step_up": "step_up_required" in decision["reasons"],
                 "summary": grant["description"],
                 "trace_id": meta.get("trace_id"),
+                "deadline_hours": hitl.get("confirm_deadline_hours"),
             },
         )
         return policy | {
@@ -300,15 +314,19 @@ async def run(
 async def call_tool(ctx: Any, params: t.CallToolRequestParams) -> t.CallToolResult:
     claims, token = caller(ctx)
     args, meta, started = params.arguments or {}, dict(ctx.meta or {}), time.monotonic()
+    warnings: list[str] = []
     with (
         remote_trace(ctx.request.headers),
         span("execute_tool", params.name, **{"gen_ai.tool.name": params.name, "org_id": claims.org_id}) as s,
     ):
         try:
-            out = await run(params.name, args, meta, claims, token)
+            out = await run(params.name, args, meta, claims, token, warnings)
         except PlatformError as exc:
             out = {"outcome": "denied" if exc.code == "FORBIDDEN" else "unavailable", "reasons": [exc.detail]}
         s.set_attribute("tool.outcome", out["outcome"])
+        if warnings:
+            s.set_attribute("tool.deprecated", warnings[0])
+            log.warning("%s calls deprecated %s: %s", claims.actor, params.name, warnings[0])
     status = "replayed" if out.pop("replayed", False) else out["outcome"]
     async with db.tx(claims.org_id) as conn:
         await conn.execute(
@@ -329,7 +347,9 @@ async def call_tool(ctx: Any, params: t.CallToolRequestParams) -> t.CallToolResu
             int((time.monotonic() - started) * 1000),
         )
     return t.CallToolResult(
-        content=[t.TextContent(type="text", text=json.dumps(out))], structured_content=out
+        content=[t.TextContent(type="text", text=json.dumps(out))],
+        structured_content=out,
+        _meta={"warnings": warnings} if warnings else None,
     )
 
 

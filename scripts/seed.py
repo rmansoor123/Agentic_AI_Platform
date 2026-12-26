@@ -21,6 +21,11 @@ USERS = [
     ("usr_rosa", ["reviewer:risk-review", "reviewer:agent-risk"], []),
     ("usr_sam", ["reviewer:agent-security"], []),
     ("usr_priya", ["reviewer:agent-privacy"], []),
+    ("usr_jason", ["sales_rep"], []),
+    ("usr_omar", ["onboarding_ops"], []),
+    ("usr_una", ["reviewer:underwriting"], []),
+    ("usr_victor", ["reviewer:underwriting"], []),  # large volumes need two underwriters
+    ("usr_dora", ["reviewer:deal-desk"], []),
 ]
 REVIEWERS = {"agent-security": "usr_sam", "agent-privacy": "usr_priya", "agent-risk": "usr_rosa"}
 DEVICES = [
@@ -74,6 +79,18 @@ async def records() -> None:
             date.today() - timedelta(days=1),
             *tokenize(CANARY_BANK),
         )
+        scenarios = yaml.safe_load(Path("packs/merchant/scenarios.yaml").read_text())
+        for name, listed in scenarios.items():
+            for r in listed:
+                await c.execute(
+                    "INSERT INTO mock_records (org_id,subtenant_id,kind,record_id,data) VALUES ($1,$2,$3,$4,$5)"
+                    " ON CONFLICT (org_id,subtenant_id,kind,record_id) DO UPDATE SET data=$5, updated_at=now()",
+                    ORG,
+                    MER if name in ("SCN-CHARGEBACK", "SCN-SALES") else "",
+                    r["kind"],
+                    r["id"],
+                    json.dumps(r["data"], default=str),
+                )
     # The demo starts fresh each time: Maria's shop is a first-time visitor and has not used today's update limit.
     await c.execute("DELETE FROM memories WHERE org_id=$1 AND subtenant_id=$2", ORG, MER)
     await c.execute(  # a new count from now on; the records themselves are never changed
@@ -140,22 +157,25 @@ async def deploy(c: httpx.AsyncClient, definition: dict[str, Any], semver: str =
     return version
 
 
-async def pack() -> None:
-    async with httpx.AsyncClient(timeout=60) as c:
-        r = await c.post(
-            os.environ["IDENTITY_URL"] + "/v1/dev/token", json={"org_id": ORG, "user_id": "usr_admin"}
+def tool_list() -> list[dict[str, Any]]:
+    manifest = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())
+    ours = yaml.safe_load(Path("services/sandbox-tools/tools.yaml").read_text())
+    theirs = yaml.safe_load(Path("packs/merchant/tools.yaml").read_text())
+    shared = {server: box for box, servers in manifest["mounts"].items() for server in servers} | {
+        "sandbox": "sandbox-tools"
+    }
+    out = []
+    for t in [*theirs, *ours]:
+        server, props = t["name"].split(".")[0], t.pop("properties")
+        url = (
+            f"http://{shared[server]}:8000/{server}/mcp" if server in shared else f"http://{server}:8000/mcp"
         )
-        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
-        r = await c.post(os.environ["IDENTITY_URL"] + "/v1/dev/step-up", json={"code": "000000"})
-        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
-        registry = os.environ["REGISTRY_URL"]
-        classes = yaml.safe_load(Path("packs/merchant/manifest.yaml").read_text())["tools"]
-        for tool in yaml.safe_load(Path("packs/merchant/tools.yaml").read_text()):
-            props = tool.pop("properties")
-            tool |= {
-                "field_classes": classes[tool["name"]],
-                "server_url": f"http://{tool['name'].split('.')[0]}:8000/mcp",
-                "owner_team": "merchant-platform",
+        out.append(
+            {"field_classes": manifest["tools"].get(t["name"], {}), "version": "1.0.0"}
+            | t
+            | {
+                "server_url": url,
+                "owner_team": "platform" if server == "sandbox" else "merchant-platform",
                 "cost_center": "MP-10",
                 "input_schema": {
                     "type": "object",
@@ -164,7 +184,36 @@ async def pack() -> None:
                     "additionalProperties": False,
                 },
             }
-            (await c.put(registry + "/v1/tools", json=tool)).raise_for_status()
+        )
+    return out
+
+
+async def tools(c: httpx.AsyncClient) -> None:
+    """The security reviewer approves each server first; without that the registry refuses its tools (TRUST-F32)."""
+    registry, listed = os.environ["REGISTRY_URL"], tool_list()
+    who = {"org_id": ORG, "user_id": REVIEWERS["agent-security"]}
+    r = await c.post(os.environ["IDENTITY_URL"] + "/v1/dev/token", json=who)
+    sam = {"Authorization": f"Bearer {r.raise_for_status().json()['access_token']}"}
+    for url in sorted({t["server_url"] for t in listed}):
+        body = {
+            "server_url": url,
+            "image": "agent-platform:dev",
+            "tools": [t for t in listed if t["server_url"] == url],
+        }
+        (await c.post(registry + "/v1/tool-servers", json=body, headers=sam)).raise_for_status()
+    for tool in listed:
+        (await c.put(registry + "/v1/tools", json=tool)).raise_for_status()
+
+
+async def pack() -> None:
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.post(
+            os.environ["IDENTITY_URL"] + "/v1/dev/token", json={"org_id": ORG, "user_id": "usr_admin"}
+        )
+        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
+        r = await c.post(os.environ["IDENTITY_URL"] + "/v1/dev/step-up", json={"code": "000000"})
+        c.headers["Authorization"] = f"Bearer {r.raise_for_status().json()['access_token']}"
+        await tools(c)
         for path in sorted(Path("packs/merchant/prompts").glob("*.md")):
             name, _, version = path.stem.partition("@")
             r = await c.post(
@@ -177,6 +226,9 @@ async def pack() -> None:
             ("help-center", "public"),
             ("support-runbooks", "internal"),
             ("merchant-docs", "public"),
+            ("sales-enablement", "internal"),
+            ("underwriting-policy", "restricted"),
+            ("disputes-playbook", "internal"),
         ):
             body = {
                 "name": name,

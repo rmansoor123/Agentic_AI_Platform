@@ -92,6 +92,41 @@ async def decide(
     return decision
 
 
+class Evaluate(BaseModel):
+    package: str = Field(pattern=r"^platform\.[a-z_]+\.[a-z_]+$", max_length=100)
+    input: dict[str, Any]
+    trace_id: str | None = None
+
+
+@app.post("/v1/evaluate")
+async def evaluate(body: Evaluate, claims: Annotated[Claims, Depends(require_claims)]) -> dict[str, Any]:
+    """Business rules of a pack, for one step of an agent. The answer is recorded like every other decision."""
+    if not claims.actor:
+        raise PlatformError("FORBIDDEN", "only an agent acting for a user can ask")
+    try:
+        r = await opa.post(f"/v1/data/{body.package.replace('.', '/')}/decision", json={"input": body.input})
+        r.raise_for_status()
+        result: dict[str, Any] = r.json()["result"]
+        outcome, reasons = str(result["outcome"]), [str(x) for x in result["reasons"]]
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+        raise PlatformError("UNAVAILABLE", "no policy decision available") from exc
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute(
+            "INSERT INTO policy_decisions (org_id, decision_id, trace_id, subject, action, outcome, reasons,"
+            " policy_version, context) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            claims.org_id,
+            new_id("pdc"),
+            body.trace_id,
+            json.dumps({"agent_version_id": claims.actor, "subtenant_id": claims.subtenant_id}),
+            redact(json.dumps({"type": "business_rule", "package": body.package, "input": body.input})),
+            outcome,
+            reasons,
+            str(result.get("version", body.package)),
+            "{}",
+        )
+    return result
+
+
 class DefinitionCheck(BaseModel):
     definition: dict[str, Any]
     tool_tiers: dict[str, str]

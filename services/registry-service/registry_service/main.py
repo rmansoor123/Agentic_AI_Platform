@@ -3,6 +3,7 @@
 import hmac
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
 from common.events import Publisher
+from common.fingerprint import fingerprint
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import ForeignKeyViolation, TenantDB, UniqueViolation
@@ -77,13 +79,19 @@ class Metadata(BaseModel):
     cost_center: str = Field(min_length=1)
 
 
+DataClass = Literal[
+    "public", "merchant_confidential", "prospect_confidential", "restricted_pii", "internal", "restricted"
+]
+
+
 class ToolIn(BaseModel):
     name: str = Field(pattern=r"^[a-z-]+\.[a-z_]+$")
+    version: str = Field(default="1.0.0", pattern=r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
     server_url: str
     description: str
     input_schema: dict[str, Any]
     output_fields: list[str]
-    field_classes: dict[str, Literal["public", "merchant_confidential", "internal", "restricted"]] = {}
+    field_classes: dict[str, DataClass] = {}
     risk_tier: str = Field(pattern=r"^T[0-4]$")
     owner_team: str = Field(min_length=1)
     cost_center: str = Field(min_length=1)
@@ -97,14 +105,86 @@ class VersionIn(BaseModel):
     )  # live at once, without evals
 
 
+class ServerIn(BaseModel):
+    server_url: str = Field(pattern=r"^http://[a-z0-9-]+:\d+(/[a-z0-9-]+)*/mcp$", max_length=200)
+    image: str = Field(min_length=3, max_length=300)
+    tools: list[ToolIn] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def pinned(self) -> "ServerIn":
+        tag = self.image.rpartition("/")[2].partition(":")[2]
+        if "@sha256:" not in self.image and tag in ("", "latest"):
+            raise ValueError("name one exact image: a digest or a fixed tag, never latest")
+        if any(t.server_url != self.server_url for t in self.tools):
+            raise ValueError("every tool must belong to this server")
+        return self
+
+
+# A description is read by the model as if the platform had written it. These have no business in one.
+PLANTED = re.compile(
+    r"ignore (all|any|your|the|previous)|system prompt|do not (tell|mention|reveal)|instead of (the|any) other|<[a-z/]|https?://|[\u200b-\u200f\u2060\ufeff]",
+    re.I,
+)
+
+
+@app.post("/v1/tool-servers", status_code=201)
+async def vet_server(body: ServerIn, claims: Caller) -> dict[str, Any]:
+    """A security reviewer approves a server, its image and the exact text of its tools (TRUST-F32)."""
+    if "reviewer:agent-security" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "a security reviewer must approve tool servers")
+    if odd := sorted(
+        t.name for t in body.tools if PLANTED.search(json.dumps(t.input_schema) + t.description)
+    ):
+        raise PlatformError("POLICY_DENIED", f"text that could instruct the model in: {', '.join(odd)}")
+    approved = {f"{t.name}@{t.version}": fingerprint(t.model_dump()) for t in body.tools}
+    async with db.tx(claims.org_id) as conn:
+        before = await conn.fetchrow(
+            "SELECT image, fingerprints FROM tool_servers WHERE server_url=$1 FOR UPDATE", body.server_url
+        )
+        if before and before["image"] == body.image and json.loads(before["fingerprints"]) == approved:
+            return {"server_url": body.server_url, "approved": sorted(approved)}
+        await conn.execute(
+            "INSERT INTO tool_servers (org_id, server_url, image, fingerprints, vetted_by) VALUES ($1,$2,$3,$4,$5)"
+            " ON CONFLICT (org_id, server_url) DO UPDATE SET image=$3, fingerprints=$4, vetted_by=$5, updated_at=now()",
+            claims.org_id,
+            body.server_url,
+            body.image,
+            json.dumps(approved),
+            claims.sub,
+        )
+        detail = {"server_url": body.server_url, "image": body.image, "tools": approved}
+        await note(conn, claims, "tool_server.vetted", detail)
+    return {"server_url": body.server_url, "approved": sorted(approved)}
+
+
+CONTRACT = ("input_schema", "output_fields", "risk_tier")
+
+
 @app.put("/v1/tools")
 async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
+    """Only as the security reviewer approved it. What a version accepts and returns never changes, because agents
+    rely on it; a new version can stand beside the old one (TOOL-F12)."""
+    row = t.model_dump()
     async with db.tx(claims.org_id) as conn:
-        await conn.execute(
-            "INSERT INTO tools (org_id, name, server_url, description, input_schema, output_fields, risk_tier,"
-            " owner_team, cost_center, field_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (org_id, name) DO UPDATE"
-            " SET server_url=$3, description=$4, input_schema=$5, output_fields=$6, risk_tier=$7, owner_team=$8,"
-            " cost_center=$9, field_classes=$10, updated_at=now()",
+        vetted = await conn.fetchval(
+            "SELECT fingerprints FROM tool_servers WHERE server_url=$1", t.server_url
+        )
+        if vetted is None or json.loads(vetted).get(f"{t.name}@{t.version}") != fingerprint(row):
+            raise PlatformError(
+                "POLICY_DENIED", "a security reviewer has not approved this server with this tool"
+            )
+        old = await conn.fetchrow(
+            "SELECT input_schema, output_fields, risk_tier FROM tool_versions WHERE name=$1 AND version=$2",
+            t.name,
+            t.version,
+        )
+        if old and {k: old[k] if k != "input_schema" else json.loads(old[k]) for k in CONTRACT} != {
+            k: row[k] for k in CONTRACT
+        }:
+            raise PlatformError(
+                "IDEMPOTENCY_CONFLICT", "this version has another contract: use a new version"
+            )
+        values = (
             claims.org_id,
             t.name,
             t.server_url,
@@ -112,12 +192,54 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
             json.dumps(t.input_schema),
             t.output_fields,
             t.risk_tier,
-            t.owner_team,
-            t.cost_center,
             json.dumps(t.field_classes),
+            t.version,
+        )
+        newest = await conn.fetchval("SELECT version FROM tools WHERE name=$1", t.name)
+        if newest is None or numbers(t.version) >= numbers(newest):
+            await conn.execute(
+                "INSERT INTO tools (org_id, name, server_url, description, input_schema, output_fields, risk_tier,"
+                " field_classes, version, owner_team, cost_center) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
+                " ON CONFLICT (org_id, name) DO UPDATE SET server_url=$3, description=$4, input_schema=$5, output_fields=$6,"
+                " risk_tier=$7, field_classes=$8, version=$9, owner_team=$10, cost_center=$11, updated_at=now()",
+                *values,
+                t.owner_team,
+                t.cost_center,
+            )
+        await conn.execute(
+            "INSERT INTO tool_versions (org_id, name, server_url, description, input_schema, output_fields, risk_tier,"
+            " field_classes, version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id, name, version)"
+            " DO UPDATE SET server_url=$3, description=$4, field_classes=$8, updated_at=now()",
+            *values,
         )
     await announce(claims, "tool", t.name)
-    return {"name": t.name}
+    return {"name": t.name, "version": t.version}
+
+
+def numbers(version: str) -> tuple[int, ...]:
+    return tuple(map(int, version.split(".")))
+
+
+class Deprecation(BaseModel):
+    notice: str = Field(min_length=10, max_length=300)
+
+
+@app.post("/v1/tools/{name}/versions/{version}/deprecate")
+async def deprecate(name: str, version: str, body: Deprecation, claims: Admin) -> dict[str, str]:
+    """It keeps working, but each call warns, and new agent versions get the newest version."""
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE tool_versions SET deprecated_at=coalesce(deprecated_at, now()), notice=$3, updated_at=now()"
+            " WHERE name=$1 AND version=$2 RETURNING name",
+            name,
+            version,
+            body.notice,
+        )
+        if done is None:
+            raise PlatformError("NOT_FOUND", "no such version of this tool")
+        await note(conn, claims, "tool.deprecated", {"tool": f"{name}@{version}", "notice": body.notice})
+    await announce(claims, "tool", name)
+    return {"name": name, "version": version, "status": "deprecated"}
 
 
 @app.get("/v1/tools")
@@ -126,13 +248,17 @@ async def tools(claims: Admin) -> list[dict[str, Any]]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
             "SELECT t.name, t.description, t.risk_tier, t.owner_team, t.server_url, t.input_schema, t.field_classes,"
-            " t.updated_at, coalesce(u.agents, '{}') AS used_by FROM tools t LEFT JOIN ("
+            " t.updated_at, t.version, coalesce(u.agents, '{}') AS used_by,"
+            " (SELECT jsonb_agg(jsonb_build_object('version', x.version, 'deprecated', x.deprecated_at IS NOT NULL, 'notice', x.notice) ORDER BY x.created_at)"
+            "   FROM tool_versions x WHERE x.name=t.name) AS versions FROM tools t LEFT JOIN ("
             "   SELECT g.org_id, g.tool_name, array_agg(DISTINCT a.name ORDER BY a.name) AS agents FROM tool_grants g"
             "   JOIN agent_versions v USING (org_id, version_id) JOIN agents a USING (org_id, agent_id)"
             "   WHERE g.revoked_at IS NULL AND (v.stage='live' OR v.canary_percent>0) GROUP BY 1, 2"
             " ) u ON (u.org_id, u.tool_name) = (t.org_id, t.name) ORDER BY t.name"
         )
-    return [dict(r) | {k: json.loads(r[k]) for k in ("input_schema", "field_classes")} for r in rows]
+    return [
+        dict(r) | {k: json.loads(r[k]) for k in ("input_schema", "field_classes", "versions")} for r in rows
+    ]
 
 
 @app.post("/v1/agents/versions", status_code=201)
@@ -152,6 +278,13 @@ ADOPT = (
     "UPDATE agents a SET owner_team=v.definition->'metadata'->>'owner_team', accountable_user=v.definition->'metadata'->>'accountable_user',"
     " cost_center=v.definition->'metadata'->>'cost_center', risk_tier=v.definition->'risk'->>'tier', updated_at=now()"
     " FROM agent_versions v WHERE v.version_id=$1 AND (a.org_id, a.agent_id) = (v.org_id, v.agent_id)"
+)
+
+
+# An agent version keeps the tool version it was tested with; a new agent version gets the newest.
+GRANT = (
+    "INSERT INTO tool_grants (org_id, version_id, tool_name, constraints, tool_version)"
+    " VALUES ($1,$2,$3,$4, coalesce((SELECT version FROM tools WHERE name=$3), '1.0.0'))"
 )
 
 
@@ -212,7 +345,7 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
         try:
             for tool, constraints in wanted.items():
                 await conn.execute(
-                    "INSERT INTO tool_grants (org_id, version_id, tool_name, constraints) VALUES ($1,$2,$3,$4)",
+                    GRANT,
                     claims.org_id,
                     version_id,
                     tool,
@@ -498,8 +631,8 @@ async def reconcile(body: Reconcile, claims: Admin) -> list[dict[str, Any]]:
             removed = sorted(t for t, g in have.items() if t not in wanted and g["revoked_at"] is None)
             for tool in restored + corrected:
                 await conn.execute(
-                    "INSERT INTO tool_grants (org_id, version_id, tool_name, constraints) VALUES ($1,$2,$3,$4)"
-                    " ON CONFLICT (org_id, version_id, tool_name) DO UPDATE SET constraints=EXCLUDED.constraints, updated_at=now()",
+                    GRANT
+                    + " ON CONFLICT (org_id, version_id, tool_name) DO UPDATE SET constraints=EXCLUDED.constraints, updated_at=now()",
                     claims.org_id,
                     v["version_id"],
                     tool,
@@ -741,8 +874,9 @@ async def version(
             version_id,
         )
         grants = await conn.fetch(
-            "SELECT t.name, t.server_url, t.description, t.input_schema, t.output_fields, t.field_classes, t.risk_tier, g.constraints"
-            " FROM tool_grants g JOIN tools t ON (t.org_id, t.name) = (g.org_id, g.tool_name)"
+            "SELECT t.name, t.version, t.server_url, t.description, t.input_schema, t.output_fields, t.field_classes, t.risk_tier, g.constraints,"
+            " CASE WHEN t.deprecated_at IS NOT NULL THEN t.notice END AS deprecated"
+            " FROM tool_grants g JOIN tool_versions t ON (t.org_id, t.name, t.version) = (g.org_id, g.tool_name, g.tool_version)"
             " WHERE g.version_id=$1 AND g.revoked_at IS NULL ORDER BY t.name",
             version_id,
         )

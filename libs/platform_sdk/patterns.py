@@ -16,6 +16,12 @@ from platform_sdk.agent import AgentContext, AgentGraph, StopRun
 Step = Callable[[Any, AgentContext], Awaitable[dict[str, Any]]]
 
 
+def instruction(text: str) -> dict[str, Any]:
+    """From code, never from a tool. In the user role, because Ollama's template for Qwen moves later system messages to
+    the top, where the model overlooks them (ADR-0030)."""
+    return {"role": "user", "content": f"[platform] {text}"}
+
+
 class PatternState(TypedDict, total=False):
     done: Annotated[list[Any], operator.add]  # results so far, in order
     loop: list[dict[str, Any]]

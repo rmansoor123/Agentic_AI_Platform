@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI, Header
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langgraph.types import Command
+from platform_sdk import steps
 from platform_sdk.agent import AgentContext, AgentGraph, StopRun, needs_person
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -91,7 +92,9 @@ app = create_app("agent-runtime", ready=ready, lifespan=lifespan)
 
 def load_graph(definition: dict[str, Any]) -> Any:
     """Import the pack's graph. Only allow-listed packages load, and only SDK-built graphs run (ORCH-F01)."""
-    module = definition["pattern"]["graph"].get("module", "")
+    if "module" not in (definition["pattern"].get("graph") or {}):
+        return steps.build(definition).graph.compile(checkpointer=saver)
+    module = definition["pattern"]["graph"]["module"]
     if not re.fullmatch(r"[a-z_]+\.[a-z_]+", module) or module.split(".")[0] not in env(
         "AGENT_PACKAGES"
     ).split(","):
@@ -141,7 +144,14 @@ async def advance(graph: Any, config: Any, start: Any, token: str, wake: str | N
     state = dict(await graph.ainvoke(None, config))
     if waiting := state.get("__interrupt__"):
         if waiting[0].value.get("kind") == "event":
-            return dict(await graph.ainvoke(Command(resume=json.loads(wake)), config)) if wake else state
+            woken = json.loads(wake) if wake else {}
+            here = f"event:{waiting[0].value['event']}:{waiting[0].value['key']}"
+            # A run can wait more than once. Only the event of this wait may end it.
+            return (
+                dict(await graph.ainvoke(Command(resume=woken), config))
+                if woken.get("for") == here
+                else state
+            )
         # The user may have answered just before the crash. They must not be asked twice.
         request_id = waiting[0].value["request_id"]
         approval = await services.call("GET", "APPROVAL", f"/v1/requests/{request_id}", token)
@@ -165,7 +175,7 @@ async def execute(
 
     async def emit(event: str, data: dict[str, Any]) -> None:
         await redis.xadd(stream, {"event": event, "data": json.dumps(data)}, maxlen=1000)
-        await redis.expire(stream, 86400)
+        await redis.expire(stream, 3 * 86400)  # as long as a confirmation may stay open
 
     async def wait_for(request_id: str) -> None:
         async with db.tx(claims.org_id) as conn:
@@ -465,7 +475,7 @@ async def wake_run(body: Wake, x_service_key: Annotated[str, Header()]) -> dict[
         raise PlatformError("UNAUTHENTICATED", "invalid service key")
     async with db.tx(body.org_id) as conn:
         row = await conn.fetchrow(
-            "UPDATE runs SET status='running', waiting_for=NULL, wake=$2, lease_until=now() + make_interval(secs => $3), updated_at=now()"
+            "UPDATE runs SET status='running', waiting_for=NULL, wake=$2::jsonb || jsonb_build_object('for', waiting_for), lease_until=now() + make_interval(secs => $3), updated_at=now()"
             " WHERE run_id=$1 AND status='waiting' AND waiting_for LIKE 'event:%' RETURNING *",
             body.run_id,
             json.dumps({"outcome": body.outcome, "data": body.data}),

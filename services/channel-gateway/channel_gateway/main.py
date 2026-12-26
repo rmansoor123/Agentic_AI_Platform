@@ -1,6 +1,8 @@
 """Where users reach agents: builds the envelope, screens input, starts runs, streams answers."""
 
+import base64
 import hashlib
+import hmac
 import json
 import re
 from collections.abc import AsyncIterator
@@ -10,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from common.auth import Claims, require_claims
+from common.auth import Claims, require_claims, verify
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
@@ -32,7 +34,12 @@ redis: Redis
 CAPABILITIES = {
     "clover_device": {"cards": True, "confirmations": True, "voice": False, "markdown": False},
     "web_chat": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
+    "merchant_dashboard": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
+    "crm_sidebar": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
+    "portal": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
+    "sms": {"cards": False, "confirmations": True, "voice": False, "markdown": False},
 }
+Channel = Literal["clover_device", "web_chat", "merchant_dashboard", "crm_sidebar", "portal", "sms"]
 
 
 @asynccontextmanager
@@ -109,7 +116,7 @@ async def history(claims: Claims, session_id: str) -> list[dict[str, Any]]:
 
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
-    channel: Literal["clover_device", "web_chat"]
+    channel: Channel
     target_agent: str = "merchant-support"
     session_id: str | None = None
     agent_version_id: str | None = None  # evals only: test exactly this version
@@ -206,9 +213,24 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
     }
 
 
+def render(item: dict[str, str], can: dict[str, bool]) -> dict[str, str]:
+    """Agents send cards. A channel that cannot show them gets the same content as text (CHAN-F04)."""
+    if can.get("cards", True) or item["event"] not in ("card", "confirmation_request"):
+        return item
+    d = json.loads(item["data"])
+    lines = [d.get("title", ""), d.get("body", "")]
+    lines += [f"{c['title']}: {c['uri']}" for c in d.get("citations", [])]
+    if item["event"] == "confirmation_request":
+        lines.append("Reply YES to go ahead or NO to stop.")
+    text = {"text": "\n".join(x for x in lines if x)}
+    if item["event"] == "confirmation_request":
+        text |= {"request_id": d["request_id"], "expires_at": d["expires_at"]}
+    return {"event": "text", "data": json.dumps(text)}
+
+
 @app.get("/v1/streams/{session_id}")
 async def stream(session_id: str, claims: User, request: Request, after: str = "0") -> StreamingResponse:
-    await session_of(claims, session_id)
+    channel = (await session_of(claims, session_id))["channel"]
 
     async def events() -> AsyncIterator[str]:
         last = after
@@ -220,6 +242,7 @@ async def stream(session_id: str, claims: User, request: Request, after: str = "
                 yield ": keep-alive\n\n"
             for _, entries in batch or []:
                 for last, item in entries:  # noqa: B020 - last is the resume point
+                    item = render(item, CAPABILITIES.get(channel, {}))
                     yield f"id: {last}\nevent: {item['event']}\ndata: {item['data']}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
@@ -248,6 +271,29 @@ async def confirmation(request_id: str, body: Answer, claims: User, authorizatio
     out: dict[str, str] = await services.call(
         "POST", "RUNTIME", "/v1/runs:resume", delegated, {"request_id": request_id}
     )
+    return out
+
+
+@app.get("/v1/confirmations")
+async def open_confirmations(claims: User) -> list[dict[str, Any]]:
+    """What waits for this person's yes or no, also when an event started the agent and no page was open."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT r.session_id, r.waiting_for, s.agent_name FROM runs r JOIN sessions s USING (org_id, session_id)"
+            " WHERE r.user_id=$1 AND r.subtenant_id IS NOT DISTINCT FROM $2 AND r.status='waiting' AND r.waiting_for LIKE 'apr_%'"
+            " ORDER BY r.updated_at DESC LIMIT 20",
+            claims.sub,
+            claims.subtenant_id,
+        )
+    out = []
+    for r in rows:
+        past: Any = await redis.xrevrange(f"stream:{claims.org_id}:{r['session_id']}", count=50)
+        for _, item in past:
+            asked = json.loads(item["data"]) if item["event"] == "confirmation_request" else {}
+            if asked.get("request_id") == r["waiting_for"]:
+                if datetime.fromisoformat(asked["expires_at"]) > datetime.now(UTC):
+                    out.append(asked | {"session_id": r["session_id"], "agent": r["agent_name"]})
+                break
     return out
 
 
@@ -302,8 +348,8 @@ async def messages(session_id: str, claims: User) -> list[dict[str, Any]]:
 
 
 class Notification(BaseModel):
-    channel: Literal["sms", "email"]
-    body: str = Field(min_length=1, max_length=480)
+    channel: Literal["sms", "email", "crm_sidebar"]
+    body: str = Field(min_length=1, max_length=8000)
     run_id: str
     idempotency_key: str
     subject_key: str | None = Field(
@@ -318,6 +364,8 @@ async def notify(
     """Agents only, to their own user, on channels their definition lists. Delivery is a mock inbox (CHAN-F08)."""
     if not claims.actor:
         raise PlatformError("FORBIDDEN", "only an agent can send notifications")
+    if body.channel == "sms" and len(body.body) > 480:
+        raise PlatformError("INVALID_REQUEST", "a text message holds up to 480 characters")
     version = await services.call(
         "GET", "REGISTRY", f"/v1/versions/{claims.actor}", authorization.split(" ", 1)[1]
     )
@@ -413,6 +461,102 @@ HELP = fallback()
 async def help_without_the_assistant() -> dict[str, Any]:
     """Public help text and the support number. Pages load it at the start, so they have it when something fails."""
     return HELP
+
+
+# ---- Events and schedules start agents (CHAN-F06, ORCH-F09). Only workflow-worker calls these. ----
+
+
+def worker(x_service_key: Annotated[str, Header()]) -> None:
+    if not hmac.compare_digest(x_service_key.encode(), env("WORKER_KEY").encode()):
+        raise PlatformError("UNAUTHENTICATED", "invalid service key")
+
+
+class DomainEvent(BaseModel):
+    org_id: str
+    name: str
+    key: str = Field(max_length=200)
+    user_id: str | None = None
+    subtenant_id: str | None = None
+    data: dict[str, Any] = {}
+
+
+@app.post("/v1/triggers:match", dependencies=[Depends(worker)])
+async def match(event: DomainEvent) -> list[dict[str, Any]]:
+    """The agents in service whose definition names this event."""
+    async with db.tx(event.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT a.name AS agent, coalesce((e->>'offset_minutes')::int, 0) AS offset_minutes FROM agents a"
+            " JOIN agent_versions v USING (org_id, agent_id), LATERAL jsonb_array_elements(coalesce(v.definition->'triggers'->'events','[]')) e"
+            " WHERE v.stage='live' AND a.status<>'retired' AND e->>'topic'='domain.events' AND e->>'name'=$1 ORDER BY 1",
+            event.name,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/v1/triggers:schedules", dependencies=[Depends(worker)])
+async def schedules() -> list[dict[str, str]]:
+    return await db.scheduled_agents()
+
+
+class Triggered(BaseModel):
+    event: DomainEvent
+    agent: str
+    trigger_id: str
+
+
+@app.post("/v1/triggers:start", status_code=202, dependencies=[Depends(worker)])
+async def start_from_event(body: Triggered) -> dict[str, str]:
+    """Safe to repeat: the session's ID comes from the trigger, and a session that has a run is not started again."""
+    e, scheduled = body.event, body.event.name == "schedule"
+    acting = await services.trigger_token(
+        org_id=e.org_id, agent=body.agent, event=None if scheduled else e.name, user_id=e.user_id, subtenant_id=e.subtenant_id
+    )  # fmt: skip
+    claims = verify(acting["access_token"], env("JWT_PUBLIC_KEY"))
+    digest = hashlib.sha256(f"{body.trigger_id}:{body.agent}".encode()).digest()
+    session_id = "ses_" + base64.b32encode(digest).decode()[:26]
+    # Facts only. Longer text would be instructions from outside that no check has seen.
+    data = {
+        k: v
+        for k, v in e.data.items()
+        if isinstance(v, int | float) or (isinstance(v, str) and len(v) <= 200)
+    }
+    trace_id = new_id("trc")
+    with request_trace(trace_id), span("channel", "event"):
+        version = await services.call(
+            "GET", "REGISTRY", f"/v1/versions/{claims.actor}", acting["access_token"]
+        )
+        channel = next(
+            (s for s in version["definition"]["channels"]["surfaces"] if s in CAPABILITIES), "web_chat"
+        )
+        async with db.tx(e.org_id) as conn:
+            await conn.execute(
+                "INSERT INTO sessions (org_id, session_id, subtenant_id, user_id, channel, agent_name) VALUES ($1,$2,$3,$4,$5,$6)"
+                " ON CONFLICT DO NOTHING",
+                e.org_id, session_id, e.subtenant_id, claims.sub, channel, body.agent,
+            )  # fmt: skip
+            running = await conn.fetchval("SELECT run_id FROM runs WHERE session_id=$1 LIMIT 1", session_id)
+        if running:
+            return {"run_id": running, "session_id": session_id}
+        envelope = Envelope.model_validate(
+            {
+                "request_id": new_id("req"), "session_id": session_id, "trace_id": trace_id, "org_id": e.org_id,
+                "subtenant_id": e.subtenant_id, "channel": channel, "content": {"text": ""},
+                "actor": {"user_id": claims.sub, "roles": claims.roles, "auth_strength": "none"},
+                "capabilities": CAPABILITIES[channel], "target_agent": body.agent, "received_at": datetime.now(UTC),
+                "trigger": {
+                    "type": "schedule" if scheduled else "event", "topic": "domain.events", "name": e.name,
+                    "data": data | {"key": e.key},
+                },
+            }
+        )  # fmt: skip
+        run = await services.call(
+            "POST",
+            "RUNTIME",
+            "/v1/runs",
+            acting["access_token"],
+            {"envelope": envelope.model_dump(mode="json")},
+        )
+    return {"run_id": run["run_id"], "session_id": session_id}
 
 
 # What the portal pages may reach. The service behind each path checks what this person may do.

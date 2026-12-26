@@ -178,13 +178,18 @@ class AgentContext:
         self.attempts.append(attempt_made)
         return out
 
+    async def policy(self, package: str, facts: dict[str, Any]) -> dict[str, Any]:
+        """A rule set of a pack. No answer ends the run: a missing rule must never look like a passed one."""
+        body = {"package": package, "input": facts, "trace_id": self.envelope.trace_id}
+        return await self._retry("POLICY", "/v1/evaluate", body)
+
     async def request_approval(
-        self, action: str, *, key: str, summary: str, evidence: dict[str, Any]
+        self, action: str, *, key: str, summary: str, evidence: dict[str, Any], levels: int = 1
     ) -> None:
         """Ask the reviewers named in hitl.approve. Once per key; the run then waits for the business event."""
         body = {
             "type": "approve", "tool": action, "subject_key": key, "summary": summary, "evidence": evidence,
-            "trace_id": self.envelope.trace_id,
+            "trace_id": self.envelope.trace_id, "levels": levels,
         }  # fmt: skip
         await self._retry("APPROVAL", "/v1/requests", body)
 
@@ -206,7 +211,7 @@ class AgentContext:
     async def _call_gateway(self, name: str, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.token}"}
         inject(headers)
-        http = httpx2.AsyncClient(headers=headers, timeout=20)
+        http = httpx2.AsyncClient(headers=headers, timeout=75)
         async with http, Client(streamable_http_client(env("MCP_GATEWAY_URL"), http_client=http)) as mcp:
             result = await mcp.call_tool(name, args, meta=cast(Any, meta))
         out = result.structured_content

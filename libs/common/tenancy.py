@@ -53,6 +53,10 @@ class TenantDB:
         """Every organization's ID, for jobs that then work inside one at a time."""
         return [r["org_id"] for r in await self._pool.fetch("SELECT org_id FROM all_orgs()")]
 
+    async def scheduled_agents(self) -> list[dict[str, str]]:
+        """Agents that start on a schedule: organization, name and cron line. Spans tenants."""
+        return [dict(r) for r in await self._pool.fetch("SELECT * FROM scheduled_agents()")]
+
     async def purge_expired(self) -> int:
         """Deletes memories past their date or whose merchant's key is gone. Spans tenants; returns only a count."""
         return int(await self._pool.fetchval("SELECT purge_expired()"))

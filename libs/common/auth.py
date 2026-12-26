@@ -30,6 +30,7 @@ class Claims(BaseModel):
     actor: str | None = None  # agent identity acting for sub
     step_up_at: int = 0  # when the person last proved again who they are
     dry_run: bool = False  # an eval: tools act on the sandbox, never on live systems (TOOL-F11)
+    limits: list[str] | None = None  # tools left after one agent handed a task to another (ORCH-F10)
     jti: str = ""
     exp: int = 0
 

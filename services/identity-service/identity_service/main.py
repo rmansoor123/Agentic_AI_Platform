@@ -1,6 +1,7 @@
 """Identity service. M0 is an auth stub: seeded users, real signed tokens. OIDC arrives in M3."""
 
 import hmac
+import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -80,7 +81,7 @@ async def me(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
 
 # Each service has its own key, and each key opens only what that service needs (XC-SEC-03).
 SERVICES = {
-    "CHANNEL": {"exchange:agent"},
+    "CHANNEL": {"exchange:agent", "exchange:task", "trigger"},
     "MEMORY": {"exchange:agent", "renew:remember"},
     "MCP": {"exchange:tool"},
     "RUNTIME": {"renew:continue"},
@@ -190,6 +191,7 @@ async def destroy_key(body: DestroyKey, claims: Caller) -> dict[str, str]:
 class ExchangeRequest(BaseModel):
     agent_version_id: str | None = None
     tool: str | None = None
+    task_for: str | None = None  # the agent version that gets a task from the calling agent
 
 
 @app.post("/v1/token:exchange")
@@ -200,6 +202,8 @@ async def exchange(
 
     The person, organization and merchant are always copied from the incoming token (TRUST-F02).
     """
+    if body.task_for is not None:
+        return await hand_over(body.task_for, claims, x_service_key)
     if (body.agent_version_id is None) == (body.tool is None):
         raise PlatformError("INVALID_REQUEST", "name either an agent version or a tool")
     if body.tool is not None:
@@ -211,7 +215,7 @@ async def exchange(
                 claims.actor,
                 body.tool,
             )
-        if not granted:
+        if not granted or (claims.limits is not None and body.tool not in claims.limits):
             raise PlatformError("FORBIDDEN", "this agent has no such tool")
         narrowed = claims.model_copy(update={"scopes": [tool_scope(body.tool)]})
         return TokenResponse(
@@ -232,6 +236,83 @@ async def exchange(
         raise PlatformError("FORBIDDEN", "unregistered agent version")
     delegated = claims.model_copy(update={"actor": body.agent_version_id})
     return TokenResponse(access_token=sign(delegated, env("JWT_PRIVATE_KEY")))
+
+
+async def hand_over(version_id: str, claims: Claims, key: str) -> TokenResponse:
+    """One agent gives another a task. The second may use only tools that both have, so handing over never adds rights,
+    and a task cannot be handed on again (ORCH-F10)."""
+    allow_service(key, "exchange:task")
+    if not claims.actor or claims.scopes or claims.limits is not None or claims.actor == version_id:
+        raise PlatformError("FORBIDDEN", "only an agent that works for a person can hand over a task")
+    async with db.tx(claims.org_id) as conn:
+        usable = await conn.fetchval(
+            "SELECT 1 FROM agent_versions v JOIN agent_identities i USING (org_id, version_id) WHERE v.version_id=$1"
+            " AND v.status='active' AND i.status='active' AND ($2 OR v.stage='live' OR v.canary_percent > 0)",
+            version_id,
+            claims.dry_run,
+        )
+        shared = await conn.fetch(
+            "SELECT tool_name FROM tool_grants WHERE version_id=ANY($1) AND revoked_at IS NULL"
+            " GROUP BY tool_name HAVING count(*)=2 ORDER BY tool_name",
+            [claims.actor, version_id],
+        )
+    if not usable:
+        raise PlatformError("FORBIDDEN", "unregistered agent version")
+    narrowed = claims.model_copy(update={"actor": version_id, "limits": [r["tool_name"] for r in shared]})
+    return TokenResponse(access_token=sign(narrowed, env("JWT_PRIVATE_KEY")))
+
+
+class TriggerRequest(BaseModel):
+    org_id: str
+    agent: str
+    event: str | None = None  # empty for a schedule
+    user_id: str | None = None  # empty: the person who is accountable for the agent
+    subtenant_id: str | None = None
+
+
+class TriggerToken(TokenResponse):
+    version_id: str
+    user_id: str
+
+
+@app.post("/v1/trigger-token")
+async def trigger_token(body: TriggerRequest, x_service_key: Annotated[str, Header()]) -> TriggerToken:
+    """Nobody is signed in when an event starts an agent. The agent in service gets a token only if its own reviewed
+    definition names this event or a schedule, and only for a person and merchant that belong together."""
+    allow_service(x_service_key, "trigger")
+    async with db.tx(body.org_id) as conn:
+        v = await conn.fetchrow(
+            "SELECT v.version_id, v.definition FROM agents a JOIN agent_versions v USING (org_id, agent_id)"
+            " JOIN agent_identities i USING (org_id, version_id) WHERE a.name=$1 AND a.status<>'retired'"
+            " AND v.stage='live' AND v.status='active' AND i.status='active'",
+            body.agent,
+        )
+        definition = json.loads(v["definition"]) if v else {}
+        triggers = definition.get("triggers") or {}
+        asked = (
+            any(e["name"] == body.event for e in triggers.get("events", []))
+            if body.event
+            else bool(triggers.get("schedules"))
+        )
+        if v is None or not asked:
+            raise PlatformError("FORBIDDEN", "no agent in service starts on this")
+        u = await conn.fetchrow(
+            "SELECT user_id, roles, subtenant_ids FROM users WHERE CASE WHEN $1::text IS NULL THEN email=$2 ELSE user_id=$1 END",
+            body.user_id,
+            definition["metadata"]["accountable_user"],
+        )
+    if u is None or (body.subtenant_id and body.subtenant_id not in u["subtenant_ids"]):
+        raise PlatformError("FORBIDDEN", "this event names nobody the agent can act for")
+    claims = Claims(
+        sub=u["user_id"],
+        org_id=body.org_id,
+        subtenant_id=body.subtenant_id,
+        roles=u["roles"],
+        actor=v["version_id"],
+    )
+    return TriggerToken(
+        access_token=sign(claims, env("JWT_PRIVATE_KEY")), version_id=v["version_id"], user_id=u["user_id"]
+    )
 
 
 class RenewRequest(BaseModel):

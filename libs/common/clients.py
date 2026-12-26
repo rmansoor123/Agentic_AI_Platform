@@ -87,7 +87,7 @@ class Services:
         each = await asyncio.gather(*(ok([i]) for i in items)) if len(items) > 1 else [False]
         return [i for i, good in zip(items, each, strict=True) if good]
 
-    async def exchange(self, token: str, **body: str) -> str:
+    async def exchange(self, token: str, **body: Any) -> str:
         """Trade a token for a narrower one: agent_version_id=... or tool=... (TOOL-F03)."""
         try:
             r = await self._http.post(
@@ -102,6 +102,13 @@ class Services:
                 "UNAVAILABLE" if r.status_code >= 500 else "FORBIDDEN", "token exchange refused"
             )
         return str(r.json()["access_token"])
+
+    async def trigger_token(self, **body: Any) -> dict[str, str]:
+        """For a run that an event or a schedule starts, when nobody is signed in."""
+        out: dict[str, str] = await self.call(
+            "POST", "IDENTITY", "/v1/trigger-token", "none", body, {"X-Service-Key": env("SERVICE_KEY")}
+        )
+        return out
 
     async def renew_run_token(self, org_id: str, run_id: str, purpose: str = "continue") -> str:
         """For runs that outlive their token: crash recovery and long waits (ADR-0014)."""

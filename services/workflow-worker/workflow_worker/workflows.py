@@ -55,6 +55,41 @@ class AwaitEvent:
         )
 
 
+@workflow.defn(name="StartAgents")
+class StartAgents:
+    """One business event, or one tick of a schedule: starts every agent that asked for it, some of them later, such as
+    an hour before a meeting (ORCH-F09). Its ID names the event, so an event delivered twice starts nothing twice."""
+
+    @workflow.run
+    async def run(self, event: dict[str, Any]) -> list[str]:
+        retry = RetryPolicy(maximum_interval=timedelta(minutes=1))
+        found: list[dict[str, Any]] = await workflow.execute_activity(
+            "agents_for", event, start_to_close_timeout=timedelta(seconds=20),
+            schedule_to_close_timeout=timedelta(hours=12), retry_policy=retry,
+        )  # fmt: skip
+        late = [] if event.get("agent") else [self._late(event, retry)]
+        await asyncio.gather(*(self._start(event, f, retry) for f in found), *late)
+        return [f["agent"] for f in found]
+
+    async def _late(self, event: dict[str, Any], retry: RetryPolicy) -> None:
+        """A very fresh event may beat the run that is about to wait for it, so it is delivered twice more."""
+        for pause in (2, 10):
+            await asyncio.sleep(pause)
+            await workflow.execute_activity(
+                "deliver_again", event, start_to_close_timeout=timedelta(seconds=10),
+                schedule_to_close_timeout=timedelta(hours=12), retry_policy=retry,
+            )  # fmt: skip
+
+    async def _start(self, event: dict[str, Any], agent: dict[str, Any], retry: RetryPolicy) -> None:
+        due = (event.get("occurs_at") or event["occurred_at"]) + agent["offset_minutes"] * 60
+        if (wait := due - workflow.now().timestamp()) > 0:
+            await asyncio.sleep(wait)
+        await workflow.execute_activity(
+            "start_agent", args=[event, agent["agent"], workflow.info().workflow_id],
+            start_to_close_timeout=timedelta(seconds=30), schedule_to_close_timeout=timedelta(hours=12), retry_policy=retry,
+        )  # fmt: skip
+
+
 @workflow.defn(name="DailyJob")
 class DailyJob:
     """Asks one service to do its daily work. If that service is down, Temporal keeps trying for hours."""

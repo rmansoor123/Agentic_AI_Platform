@@ -1,13 +1,15 @@
 # Which service may do what in the database (XC-SEC-03). scripts/migrate.py applies this file on every start and takes
 # away everything else. A pack lists its own tables in packs/<name>/db-access.yaml.
 # S select, I insert, U update, D delete. Row-level security applies to every login on top of this.
-identity: {users: S, agent_versions: S, agent_identities: SIU, tool_grants: S, runs: S, tenant_keys: SU, audit_events: I}
+identity: {users: S, agents: S, agent_versions: S, agent_identities: SIU, tool_grants: S, runs: S, tenant_keys: SU, audit_events: I}
 registry:
   organizations: S
   agents: SIU
   agent_versions: SIU
   agent_identities: S
   tools: SIU
+  tool_versions: SIU
+  tool_servers: SIU
   tool_grants: SIU
   agent_reviews: SI
   kill_switches: SIU
@@ -39,7 +41,7 @@ guardrail: {guardrail_events: I}
 model: {cost_records: SI, model_catalog: SIU, audit_events: I}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}
 runtime: {runs: SIU, messages: SI, sessions: S, tenant_keys: SI, checkpoints.*: SIUD, stale_runs(): X}
-channel: {sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
+channel: {scheduled_agents(): X, agents: S, agent_versions: S, sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
 eval:
   eval_datasets: SI
   eval_runs: SIU

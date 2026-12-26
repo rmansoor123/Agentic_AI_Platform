@@ -43,12 +43,104 @@ class Purpose(Part):
     audience: Text
 
 
+class When(Part):
+    value: Any
+    is_: Any = Field(default=None, alias="is")
+    negate: bool = False
+
+
+class PatternStep(Part):
+    """One step of an agent without code. platform_sdk/steps.py runs them and explains each type."""
+
+    id: Word
+    type: Literal["agentic", "tool", "parallel_tools", "policy", "approval", "wait", "notify", "answer"]
+    when: When | None = None
+    progress: Text | None = None
+    escalates: bool = False
+    optional: bool = False  # go on although the tool failed or the deadline passed
+    otherwise: bool = False  # go on although the user said no
+    prompt: Word | None = None
+    model: Word | None = None
+    tools: list[Tool] | None = None
+    max_steps: Annotated[int, Field(ge=1, le=12)] | None = None
+    json_: bool = Field(default=False, alias="json")
+    show: list[Word] | None = None
+    tool: Tool | None = None
+    args: dict[str, Any] = {}
+    confirm: Text | None = None
+    package: Annotated[str, Field(pattern=r"^platform\.[a-z_]+\.[a-z_]+$")] | None = None
+    input: dict[str, Any] | None = None
+    action: Word | None = None
+    key: Text | None = None
+    summary: Text | None = None
+    evidence: Any = None
+    second_level: Text | None = None  # a placeholder; when true, two reviewers must agree
+    event: Word | None = None
+    deadline_hours: Annotated[float, Field(gt=0, le=2160)] | None = None
+    say: Text | None = None
+    channel: Word | None = None
+    subject: Text | None = None
+    text: Text | None = None
+    title: Text | None = None
+    image: Text | None = None  # an SVG that a tool drew, shown above the answer
+
+    @model_validator(mode="after")
+    def complete(self) -> "PatternStep":
+        needs = {
+            "tool": ["tool"], "parallel_tools": ["tools"], "policy": ["package", "input"], "answer": ["text"],
+            "approval": ["action", "key", "summary", "deadline_hours"], "wait": ["event", "key", "deadline_hours"],
+            "notify": ["channel", "text"],
+        }.get(self.type, [])  # fmt: skip
+        if missing := [n for n in needs if not getattr(self, n)]:
+            raise ValueError(f"a {self.type} step needs {', '.join(missing)}")
+        return self
+
+
 class Pattern(BaseModel):
-    """What follows the template name depends on the template, so only the name is fixed here."""
+    """Either a graph module of a pack, or a flow of steps. Without both, the template's usual flow runs."""
 
     model_config = ConfigDict(extra="allow", strict=True)
     template: Literal["support", "copilot", "workflow", "research", "monitor", "voice"]
     graph: dict[str, Any] | None = None
+    flow: list[PatternStep] | None = Field(default=None, min_length=1, max_length=20)
+    escalates_with: list[Tool] = []
+
+    @model_validator(mode="after")
+    def own_names(self) -> "Pattern":
+        ids = [s.id for s in self.flow or []]
+        if len(set(ids)) < len(ids) or {"event", "text"} & set(ids):
+            raise ValueError("each step needs its own id, and event and text are taken")
+        return self
+
+
+# What an agent without steps of its own does.
+DEFAULT_STEPS: dict[str, list[dict[str, Any]]] = {
+    "support": [{"id": "help", "type": "agentic", "max_steps": 6}],
+    "copilot": [
+        {"id": "gather", "type": "agentic", "max_steps": 8},
+        {"id": "write", "type": "agentic", "tools": [], "max_steps": 1},
+    ],
+    "research": [
+        {"id": "gather", "type": "agentic", "max_steps": 8},
+        {"id": "explain", "type": "agentic", "tools": [], "max_steps": 1},
+    ],
+}
+
+
+def steps_of(definition: dict[str, Any]) -> list[dict[str, Any]]:
+    pattern = definition["pattern"]
+    return list(pattern.get("flow") or DEFAULT_STEPS[pattern["template"]])
+
+
+def tools_for(definition: dict[str, Any], branch: str) -> list[str]:
+    """The tools the model may see in one step. A step that names none sees all; "tools: []" means none."""
+    if graph := definition["pattern"].get("graph"):
+        return list(graph.get("branches", {}).get(branch, {}).get("tools", []))
+    step = next((s for s in steps_of(definition) if s["id"] == branch and s["type"] == "agentic"), None)
+    if step is None:
+        return []
+    named = step.get("tools")
+    return tool_names(definition) if named is None else list(named)
 
 
 class Instructions(Part):
@@ -151,6 +243,8 @@ class Hitl(Part):
     confirm: list[Tool] = []
     step_up: list[Tool] = []
     approve: list[Approve] = []
+    # How long the user has to answer. 15 minutes when empty; an agent that an event starts needs more.
+    confirm_deadline_hours: Annotated[float, Field(gt=0, le=72)] | None = None
 
 
 class Channels(Part):

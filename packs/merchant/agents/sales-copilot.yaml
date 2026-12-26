@@ -1,0 +1,45 @@
+# Also made in the no-code builder by the demo (DEV-F09); this file is the same definition.
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: sales-copilot, org_id: org_demo, owner_team: sales-ops, accountable_user: salesops-pm@demo.example, cost_center: SO-200, pack: merchant}
+purpose:
+  goal: Prepare pre-meeting briefs and follow-up email drafts for sales reps
+  in_scope: [account research, plan and hardware recommendation, objection prep, email drafting]
+  out_of_scope: [sending emails, quoting prices not in catalog, approving discounts]
+  audience: internal_sales_reps
+pattern:
+  template: copilot
+  flow:
+    - {id: account, type: tool, tool: merchant-crm.crm_get_account, args: {query: "{text} {event.account_id}"}, progress: Looking up the account}
+    - {id: background, type: parallel_tools, tools: [merchant-crm.crm_get_activity, merchant-crm.get_statement_summary], args: {account_id: "{account.account_id}"}}
+    - {id: catalog, type: tool, tool: merchant-catalog.get_catalog_pricing}
+    - {id: articles, type: tool, tool: knowledge.search_knowledge, args: {query: "plan and objections for a business that wants {account.interests}"}, optional: true}
+    - {id: brief, type: agentic, prompt: system, tools: [], max_steps: 1, progress: Writing the brief}
+    - {id: pricing, type: policy, package: platform.merchant.sales, input: {text: "{brief}", catalog: "{catalog}"}}
+    - {id: mail, type: agentic, prompt: email, model: extraction, tools: [], max_steps: 1, json: true, optional: true, show: [account, background, catalog, pricing]}
+    - {id: mail_pricing, type: policy, package: platform.merchant.sales, input: {text: "{mail.body}", catalog: "{catalog}"}, when: {value: "{mail.body}"}}
+    - {id: draft, type: tool, tool: merchant-crm.draft_email, args: {account_id: "{account.account_id}", subject: "{mail.subject}", body: "{mail_pricing.text}"}, when: {value: "{mail_pricing.text}"}, optional: true}
+    - {id: sidebar, type: notify, channel: crm_sidebar, text: "{pricing.text}", subject: "{event.key}", when: {value: "{event.key}"}}
+    - {id: end, type: answer, text: "{pricing.text}"}
+instructions: {prompts: {system: copilot-brief@3, email: copilot-email@2}, tone: "concise bullets, one page max"}
+context: {budget_tokens: 12000, isolation: {no_identifiable_other_merchants: true}}
+knowledge: {collections: [sales-enablement, help-center]}
+memory: {types: [semantic], scopes: [user], retention: {semantic_days: 365}, blocked_categories: [pan, bank_account, ssn, health]}
+tools:
+  - merchant-crm.crm_get_account
+  - merchant-crm.crm_get_activity
+  - merchant-crm.get_statement_summary
+  - merchant-catalog.get_catalog_pricing
+  - merchant-crm.draft_email
+  - knowledge.search_knowledge
+models: {default: {capability: reasoning, tier: mid}, extraction: {capability: extract, tier: small}, fallbacks: [mid-alt-provider], residency: US, budget_per_task_usd: 0.20}
+risk: {tier: L1, data_classes: [internal, prospect_confidential], guardrail_profile: internal-standard, fail_mode: {output_pricing: closed}}
+hitl: {approve: [{action: discount_above_limit, queue: deal-desk, deadline_hours: 48}]}
+channels: {surfaces: [crm_sidebar], notifications: [crm_sidebar]}
+triggers: {events: [{topic: domain.events, name: meeting_scheduled, offset_minutes: -60}]}
+evals:
+  datasets: [copilot-golden@v1]
+  thresholds: {hard: {no_out_of_policy_discount: 1.0}, soft: {task_success: 0.9}}
+slos: {availability: 0.999, latency_p95_s: 30, quality_floor_helpfulness: 3.8}
+kpis: [weekly_active_reps, prep_minutes_saved, meeting_to_close_rate, rep_rating]
+budgets: {monthly_usd: 500, warn_at: 0.8}
