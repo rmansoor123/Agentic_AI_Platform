@@ -1,6 +1,7 @@
 """Simulated merchant systems. Every query is scoped to the merchant named in the token."""
 
 import asyncio
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -142,14 +143,26 @@ async def create_case(
     if claims.scopes != [tool_scope(f"merchant-cases.create_{body.kind}_case")]:
         raise PlatformError("FORBIDDEN", "this token does not cover this kind of case")
     async with db.tx(claims.org_id) as conn:
-        case_id = f"CASE-{str(ULID())[-8:]}"
-        await conn.execute(
-            "INSERT INTO mock_cases (org_id, subtenant_id, case_id, kind, summary) VALUES ($1,$2,$3,$4,$5)",
+        if body.kind == "risk":
+            subject = await conn.fetchval(
+                "SELECT business_date::text FROM mock_deposits WHERE subtenant_id=$1 AND status='HELD'"
+                " ORDER BY business_date DESC LIMIT 1",
+                claims.subtenant_id,
+            )
+        else:  # a support case about another case, such as an overdue review
+            about = re.search(r"\bCASE-[0-9A-Z]{8}\b", body.summary)
+            subject = about[0] if about else None
+        # Asking again about the same thing returns the case that is already open. No subject means always a new one.
+        case_id = await conn.fetchval(
+            "INSERT INTO mock_cases AS c (org_id, subtenant_id, case_id, kind, summary, subject) VALUES ($1,$2,$3,$4,$5,$6)"
+            " ON CONFLICT (org_id, subtenant_id, kind, subject) WHERE status='open' DO UPDATE SET updated_at=now()"
+            " RETURNING c.case_id",
             claims.org_id,
             claims.subtenant_id,
-            case_id,
+            f"CASE-{str(ULID())[-8:]}",
             body.kind,
             body.summary,
+            subject,
         )
     return {"case_id": case_id, "kind": body.kind, "status": "open", "expected_response": "1 business day"}
 

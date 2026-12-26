@@ -303,6 +303,9 @@ class Notification(BaseModel):
     body: str = Field(min_length=1, max_length=480)
     run_id: str
     idempotency_key: str
+    subject_key: str | None = Field(
+        None, max_length=120
+    )  # one message per user about this, whichever run sends it
 
 
 @app.post("/v1/notifications", status_code=201)
@@ -328,10 +331,10 @@ async def notify(
         if not owned:
             raise PlatformError("NOT_FOUND", "no such run")
         await conn.execute(
-            "INSERT INTO notifications (org_id, notification_id, subtenant_id, user_id, channel, body, run_id, idempotency_key)"
-            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id, run_id, idempotency_key) DO NOTHING",
+            "INSERT INTO notifications (org_id, notification_id, subtenant_id, user_id, channel, body, run_id, idempotency_key, subject_key)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING",
             claims.org_id, new_id("ntf"), claims.subtenant_id, claims.sub, body.channel,
-            await seal(conn, claims.org_id, claims.subtenant_id, body.body), body.run_id, body.idempotency_key,
+            await seal(conn, claims.org_id, claims.subtenant_id, body.body), body.run_id, body.idempotency_key, body.subject_key,
         )  # fmt: skip
     return {"status": "sent"}
 

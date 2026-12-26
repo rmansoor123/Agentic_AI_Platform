@@ -254,17 +254,26 @@ async def await_resolution(state: State, ctx: AgentContext) -> dict[str, Any]:
         summary = f"Risk case {case} passed its {hours}-hour deadline without a decision."
         await ctx.tool("merchant-cases.create_support_case", {"summary": summary}, call_key="deposit.overdue")
         text = f"Your deposit review ({case}) is taking longer than usual. A person on our team is now looking into it."
-        return {"answer": await ctx.notify("sms", text, key="overdue"), "outcome": "escalated"}
+        return {
+            "answer": await ctx.notify("sms", text, key="overdue", subject=f"{case}:overdue"),
+            "outcome": "escalated",
+        }
     # The event says only that something changed. What the merchant is told comes from the live record.
     out = await ctx.tool("merchant-payments.get_deposit_status", {}, call_key="deposit.recheck")
     info = out.get("result") or {}
     if info.get("status") == "PAID":
         text = f"Good news: the review is finished and your deposit of ${info['amount_usd']:,.2f} has been sent to your bank. Case {case} is closed."
-        return {"answer": await ctx.notify("sms", text, key="released"), "outcome": "resolved"}
+        return {
+            "answer": await ctx.notify("sms", text, key="released", subject=f"{case}:released"),
+            "outcome": "resolved",
+        }
     text = (
         f"The review of your deposit ({case}) has an update. A person on our team will contact you about it."
     )
-    return {"answer": await ctx.notify("sms", text, key="update"), "outcome": "escalated"}
+    return {
+        "answer": await ctx.notify("sms", text, key="update", subject=f"{case}:update"),
+        "outcome": "escalated",
+    }
 
 
 def branches(s: State) -> list[str]:

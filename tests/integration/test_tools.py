@@ -177,6 +177,7 @@ async def test_bad_arguments_never_reach_policy_or_the_server(owner):
 async def test_idempotency_conflict_and_concurrent_calls(owner):
     token, key = await agent_token(), uuid4().hex
     case = "merchant-cases.create_risk_case"
+    await owner.execute("UPDATE mock_cases SET status='resolved'")  # an open case would be returned again
     before = await owner.fetchval("SELECT count(*) FROM mock_cases")
     outs = await asyncio.gather(
         *(call(token, case, {"summary": "held deposit"}, idempotency_key=key) for _ in range(5))

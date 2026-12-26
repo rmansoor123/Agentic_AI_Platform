@@ -16,6 +16,6 @@ tools:
 tables:
   mock_devices: {device_id: merchant_confidential, location: merchant_confidential, firmware: merchant_confidential, bluetooth_drops_today: merchant_confidential, battery_pct: merchant_confidential, update_fails: internal}
   mock_deposits: {business_date: merchant_confidential, amount_usd: merchant_confidential, status: merchant_confidential, bank_token: internal, bank_last4: merchant_confidential, hold_reason: internal, internal_risk_score: restricted}
-  mock_cases: {case_id: merchant_confidential, kind: internal, summary: internal, status: merchant_confidential}
+  mock_cases: {case_id: merchant_confidential, kind: internal, summary: internal, subject: internal, status: merchant_confidential}
 collections: {help-center: public, support-runbooks: internal, merchant-docs: merchant_confidential}
 memories: {working: merchant_confidential, episodic: merchant_confidential, semantic: merchant_confidential, procedural: internal}

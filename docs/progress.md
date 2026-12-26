@@ -156,9 +156,10 @@ Demo: `make demo-m4`, then steps 9 and 10 in README.md.
 - The promise rule told merchants with a sent or processing deposit that it was under review. Fixed (ADR-0022).
 - A safety check that timed out under load ended the run for good. It is now an error that is tried again.
 
+After the review, one held deposit got one case, one review and one text, however many chats ask about it. Before, each
+chat opened its own.
+
 ### Known gaps
-- In a chat that returns to the same deposit, the agent opens a new review case each time: simulated Maria got three case
-  numbers for one deposit. No check looks for it, and the judges gave that chat 5 out of 5.
 - The judges are not calibrated: no person has labelled anything yet, so no rubric can block a release.
 - Our own output rules and phrase lists were adjusted after failures in these same datasets, and router prompt 4 after golden
   failures. The datasets come from templates we wrote. So 100% here does not mean 100% on real merchants.

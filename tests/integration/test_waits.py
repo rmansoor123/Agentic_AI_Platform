@@ -23,6 +23,10 @@ async def held(owner):  # noqa: F811
         await owner.execute(
             "UPDATE mock_deposits SET status='HELD', hold_reason='RISK_REVIEW' WHERE subtenant_id='mer_maria_bakery'"
         )
+        # Otherwise a case left open by another test would be returned again.
+        await owner.execute(
+            "UPDATE mock_cases SET status='resolved' WHERE status='open' AND subtenant_id='mer_maria_bakery'"
+        )
 
     await hold()
     yield owner
@@ -72,6 +76,26 @@ async def test_release_reaches_maria_after_every_service_restarted(held):
         )
         == 2
     )
+
+
+@pytest.mark.req("TOOL-F07")
+async def test_asking_twice_opens_one_case_and_sends_one_text(held):
+    (first, case), (second, again) = await ask_about_deposit(held), await ask_about_deposit(held)
+    assert first["run_id"] != second["run_id"] and case == again
+    assert (
+        await held.fetchval(
+            "SELECT count(*) FROM approval_requests WHERE type='approve' AND subject_key=$1", case
+        )
+        == 1
+    )
+    r = await post(EVAL, f"/v1/simulate/cases/{case}/resolve", await user_token("usr_admin", None))
+    assert r.status_code == 200, r.text
+    for ids in (first, second):
+        assert (await ended(held, ids["run_id"]))["outcome"] == "resolved"
+    assert len([t for t in await texts() if case in t]) == 1
+    # A new hold is a new review.
+    await held.execute("UPDATE mock_deposits SET status='HELD' WHERE subtenant_id='mer_maria_bakery'")
+    assert (await ask_about_deposit(held))[1] != case
 
 
 async def test_event_without_a_real_release_promises_nothing(held):

@@ -185,10 +185,18 @@ class AgentContext:
         }  # fmt: skip
         await self._retry("APPROVAL", "/v1/requests", body)
 
-    async def notify(self, channel: str, text: str, *, key: str) -> str:
-        """Message the user outside the conversation. Screened first; the key makes a repeat harmless."""
+    async def notify(self, channel: str, text: str, *, key: str, subject: str | None = None) -> str:
+        """Message the user outside the conversation. Screened first; the key makes a repeat harmless.
+
+        subject: what it is about. The user gets one message about it, however many conversations wait for it."""
         text = await self.guard_output(text)
-        body = {"channel": channel, "body": text, "run_id": self.run_id, "idempotency_key": key}
+        body = {
+            "channel": channel,
+            "body": text,
+            "run_id": self.run_id,
+            "idempotency_key": key,
+            "subject_key": subject,
+        }
         await self._services.call("POST", "CHANNEL", "/v1/notifications", self.token, body)
         return text
 

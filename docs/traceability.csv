@@ -68,7 +68,7 @@ TOOL-F03,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_o
 TOOL-F04,P0,M1,tested,tests/integration/test_tools.py::test_bad_arguments_never_reach_policy_or_the_server
 TOOL-F05,P0,"M1 (minimal), M3 (full)",tested,tests/integration/test_decisions.py::test_releasing_a_hold_is_impossible_for_an_agent tests/integration/test_tools.py::test_ungranted_tool_is_denied_and_recorded tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F06,P0,M3,tested,tests/integration/test_injection.py::test_the_agent_sees_neither_internal_fields_nor_bank_numbers tests/unit/test_guardrails.py::test_fields_above_the_agents_clearance_are_dropped
-TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads
+TOOL-F07,P0,M1,tested,tests/integration/test_tools.py::test_idempotency_conflict_and_concurrent_calls tests/integration/test_tools.py::test_zz_redis_down_refuses_writes_but_allows_reads tests/integration/test_waits.py::test_asking_twice_opens_one_case_and_sends_one_text
 TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repeated_failures_only
 TOOL-F09,P1,M3,tested,tests/integration/test_trust.py::test_a_runaway_loop_is_throttled
 TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
