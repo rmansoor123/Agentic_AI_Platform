@@ -26,6 +26,7 @@ USERS = [
     ("usr_una", ["reviewer:underwriting"], []),
     ("usr_victor", ["reviewer:underwriting"], []),  # large volumes need two underwriters
     ("usr_dora", ["reviewer:deal-desk"], []),
+    ("usr_sue", ["support_agent"], []),
 ]
 REVIEWERS = {"agent-security": "usr_sam", "agent-privacy": "usr_priya", "agent-risk": "usr_rosa"}
 DEVICES = [

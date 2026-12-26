@@ -180,6 +180,7 @@ services:
     healthcheck: *health
   provisioning-service:
     <<: *service
+    mem_limit: 512m   # compares new ideas with existing agents, with the embedding model
     command: ["uvicorn", "provisioning_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       DATABASE_URL: postgresql://svc_provisioning:${DB_PW_PROVISIONING:?run make env}@postgres:5432/platform
@@ -351,6 +352,9 @@ services:
       EVAL_URL: http://eval-service:8000
       MEMORY_URL: http://memory-service:8000
       WORKER_KEY: ${SVC_KEY_WORKER}
+      PROVISIONING_URL: http://provisioning-service:8000
+      CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
     ports: ["127.0.0.1:${PORT_CHANNEL:-18000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}

@@ -1,5 +1,6 @@
 """Where users reach agents: builds the envelope, screens input, starts runs, streams answers."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -114,6 +115,12 @@ async def history(claims: Claims, session_id: str) -> list[dict[str, Any]]:
         return await unseal_rows(conn, reversed(rows), "content")
 
 
+class DomainEventIn(BaseModel):
+    name: str
+    key: str
+    data: dict[str, Any] = {}
+
+
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     channel: Channel
@@ -121,6 +128,7 @@ class MessageIn(BaseModel):
     session_id: str | None = None
     agent_version_id: str | None = None  # evals only: test exactly this version
     locale: str = "en-US"
+    event: DomainEventIn | None = None  # evals only: as if this event had started the agent
 
 
 @app.post("/v1/messages", status_code=202)
@@ -131,8 +139,10 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
         if body.session_id:
             await session_of(claims, body.session_id)
         session_id = body.session_id or new_id("ses")
-        if body.agent_version_id and not claims.dry_run:
-            raise PlatformError("FORBIDDEN", "only a dry run can choose a version")
+        if (body.agent_version_id or body.event) and not claims.dry_run:
+            raise PlatformError("FORBIDDEN", "only a dry run can choose a version or an event")
+        if body.session_id and await taken_over(claims, body.session_id):
+            return await to_person(claims, body.session_id, body.text, trace_id)
         if body.agent_version_id:
             version = body.agent_version_id
             delegated = await services.exchange(token, agent_version_id=version)
@@ -175,7 +185,13 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
                 },
                 "capabilities": CAPABILITIES[body.channel],
                 "target_agent": body.target_agent,
-                "trigger": {"type": "message"},
+                "trigger": {"type": "message"}
+                if body.event is None
+                else {
+                    "type": "event",
+                    "name": body.event.name,
+                    "data": body.event.data | {"key": body.event.key},
+                },
                 "received_at": datetime.now(UTC),
             }
         )
@@ -226,6 +242,139 @@ def render(item: dict[str, str], can: dict[str, bool]) -> dict[str, str]:
     if item["event"] == "confirmation_request":
         text |= {"request_id": d["request_id"], "expires_at": d["expires_at"]}
     return {"event": "text", "data": json.dumps(text)}
+
+
+async def taken_over(claims: Claims, session_id: str) -> bool:
+    async with db.tx(claims.org_id) as conn:
+        return bool(
+            await conn.fetchval("SELECT 1 FROM handoffs WHERE session_id=$1 AND status='open'", session_id)
+        )
+
+
+async def add_message(
+    org: str, subtenant: str | None, session_id: str, trace_id: str, role: str, text: str
+) -> None:
+    async with db.tx(org) as conn:
+        await conn.execute(
+            "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,$5,$6)",
+            org, new_id("msg"), session_id, trace_id, role, await seal(conn, org, subtenant, text),
+        )  # fmt: skip
+
+
+async def emit(org: str, session_id: str, event: str, data: dict[str, Any]) -> None:
+    await redis.xadd(f"stream:{org}:{session_id}", {"event": event, "data": json.dumps(data)}, maxlen=1000)
+
+
+async def to_person(claims: Claims, session_id: str, text: str, trace_id: str) -> dict[str, str]:
+    """A colleague has this conversation, so no agent answers (CHAN-F07)."""
+    await add_message(claims.org_id, claims.subtenant_id, session_id, trace_id, "user", text)
+    return {
+        "session_id": session_id,
+        "run_id": "",
+        "trace_id": trace_id,
+        "stream_url": f"/v1/streams/{session_id}",
+    }
+
+
+def helper(claims: User) -> Claims:
+    if "support_agent" not in claims.roles:
+        raise PlatformError("FORBIDDEN", "the support console is for support staff")
+    return claims
+
+
+Helper = Annotated[Claims, Depends(helper)]
+
+
+@app.get("/v1/handoffs")
+async def handoffs(claims: Helper) -> list[dict[str, Any]]:
+    """Conversations an agent could not finish in the last two days, newest first."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM (SELECT DISTINCT ON (r.session_id) r.session_id, r.error, r.outcome, r.attempts, r.trace_id, r.created_at,"
+            "   s.agent_name, s.subtenant_id, s.channel, h.status AS taken, h.taken_by FROM runs r JOIN sessions s USING (org_id, session_id)"
+            "   LEFT JOIN handoffs h USING (org_id, session_id) WHERE r.outcome IN ('escalated','failed') AND NOT r.dry_run"
+            "   AND r.created_at > now() - interval '2 days' ORDER BY r.session_id, r.created_at DESC) x"
+            " WHERE taken IS DISTINCT FROM 'closed' ORDER BY created_at DESC LIMIT 100"
+        )
+    return [dict(r) | {"attempts": json.loads(r["attempts"])} for r in rows]
+
+
+async def handed(conn: Any, session_id: str) -> dict[str, Any]:
+    """A conversation support may open: one that an agent escalated, never just any."""
+    row = await conn.fetchrow(
+        "SELECT s.session_id, s.subtenant_id, s.user_id, s.agent_name, r.trace_id, r.error, r.attempts FROM sessions s"
+        " JOIN runs r USING (org_id, session_id) WHERE s.session_id=$1 AND r.outcome IN ('escalated','failed') AND NOT r.dry_run"
+        " ORDER BY r.created_at DESC LIMIT 1",
+        session_id,
+    )
+    if row is None:
+        raise PlatformError("NOT_FOUND", "no such handoff")
+    return dict(row) | {"attempts": json.loads(row["attempts"])}
+
+
+@app.get("/v1/handoffs/{session_id}")
+async def handoff(session_id: str, claims: Helper) -> dict[str, Any]:
+    """Everything the user already said and the agent already did, so nobody has to repeat it."""
+    async with db.tx(claims.org_id) as conn:
+        found = await handed(conn, session_id)
+        rows = await conn.fetch(
+            "SELECT role, content, created_at FROM messages WHERE session_id=$1 ORDER BY created_at, message_id",
+            session_id,
+        )
+        said = await unseal_rows(conn, rows, "content")
+        tools = await conn.fetch(
+            "SELECT t.tool, t.result_status AS status, t.created_at FROM tool_call_records t JOIN runs r USING (org_id, trace_id)"
+            " WHERE r.session_id=$1 ORDER BY t.created_at",
+            session_id,
+        )
+    asked = next((m["content"] for m in said if m["role"] == "user"), "")
+    tried = (
+        ", ".join(f"{t['tool'].split('.')[-1].replace('_', ' ')} ({t['status']})" for t in tools)
+        or "nothing yet"
+    )
+    return found | {
+        "summary": {"asked": asked, "reason": found["error"] or "a person has to decide", "tried": tried},
+        "messages": said, "tools": [dict(t) for t in tools],
+    }  # fmt: skip
+
+
+class Reply(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/v1/handoffs/{session_id}/reply", status_code=201)
+async def reply(session_id: str, body: Reply, claims: Helper) -> dict[str, str]:
+    """The first reply takes the conversation over; from then on the agent stays silent."""
+    async with db.tx(claims.org_id) as conn:
+        found = await handed(conn, session_id)
+        owner = await conn.fetchval(
+            "INSERT INTO handoffs (org_id, session_id, taken_by) VALUES ($1,$2,$3) ON CONFLICT (org_id, session_id)"
+            " DO UPDATE SET updated_at=now() RETURNING CASE WHEN status='open' THEN taken_by END",
+            claims.org_id,
+            session_id,
+            claims.sub,
+        )
+    if owner != claims.sub:
+        raise PlatformError("FORBIDDEN", "a colleague has this conversation, or it is closed")
+    await add_message(
+        claims.org_id, found["subtenant_id"], session_id, found["trace_id"], "assistant", body.text
+    )
+    await emit(claims.org_id, session_id, "person", {"text": body.text, "name": "Support team"})
+    return {"session_id": session_id, "status": "open"}
+
+
+@app.post("/v1/handoffs/{session_id}/close")
+async def close(session_id: str, claims: Helper) -> dict[str, str]:
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE handoffs SET status='closed', updated_at=now() WHERE session_id=$1 AND taken_by=$2 AND status='open' RETURNING 1",
+            session_id,
+            claims.sub,
+        )
+    if not done:
+        raise PlatformError("NOT_FOUND", "you have no such open conversation")
+    await emit(claims.org_id, session_id, "person", {"text": "", "closed": True, "name": "Support team"})
+    return {"session_id": session_id, "status": "closed"}
 
 
 @app.get("/v1/streams/{session_id}")
@@ -463,6 +612,113 @@ async def help_without_the_assistant() -> dict[str, Any]:
     return HELP
 
 
+# ---- Agent to agent (ORCH-F10), after the A2A protocol: a card that says what an agent does, and tasks over JSON-RPC ----
+
+
+@app.get("/a2a/{name}/agent-card.json")
+async def agent_card(
+    name: str, claims: Annotated[Claims, Depends(require_claims)], authorization: Auth
+) -> dict[str, Any]:
+    agents = await services.call("GET", "REGISTRY", "/v1/agents", authorization.split(" ", 1)[1])
+    if not any(a["name"] == name for a in agents):
+        raise PlatformError("NOT_FOUND", "no such agent in service")
+    async with db.tx(claims.org_id) as conn:
+        d = json.loads(
+            await conn.fetchval(
+                "SELECT v.definition FROM agents a JOIN agent_versions v USING (org_id, agent_id) WHERE a.name=$1 AND v.stage='live'",
+                name,
+            )
+        )
+    return {
+        "protocolVersion": "0.3.0", "name": name, "description": d["purpose"]["goal"], "version": "1", "url": f"/a2a/{name}",
+        "preferredTransport": "JSONRPC", "defaultInputModes": ["text/plain"], "defaultOutputModes": ["text/plain"],
+        "capabilities": {"streaming": False, "pushNotifications": False},
+        "securitySchemes": {"platform": {"type": "http", "scheme": "bearer"}}, "security": [{"platform": []}],
+        "skills": [
+            {"id": s.replace(" ", "-"), "name": s, "description": s, "tags": [d["pattern"]["template"]]}
+            for s in d["purpose"]["in_scope"]
+        ],
+    }  # fmt: skip
+
+
+class RpcMessage(BaseModel):
+    parts: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+
+
+class Rpc(BaseModel):
+    jsonrpc: Literal["2.0"]
+    id: str | int
+    method: str
+    params: dict[str, Any] = {}
+
+
+STATES = {"resolved": "completed", "escalated": "input-required", "failed": "failed"}
+
+
+@app.post("/a2a/{name}")
+async def task(
+    name: str, body: Rpc, claims: Annotated[Claims, Depends(require_claims)], authorization: Auth
+) -> dict[str, Any]:
+    """A task from another agent, for the same person and merchant. It waits for the answer."""
+    head = {"jsonrpc": "2.0", "id": body.id}
+    if body.method != "message/send":
+        return head | {"error": {"code": -32601, "message": "only message/send is supported"}}
+    if not claims.actor:
+        raise PlatformError("FORBIDDEN", "people use a channel; this address is for agents")
+    try:
+        parts = RpcMessage.model_validate(body.params["message"]).parts
+        text = " ".join(str(p["text"]) for p in parts if p.get("kind") == "text")[:4000]
+    except (KeyError, ValueError):
+        return head | {"error": {"code": -32602, "message": "params.message needs text parts"}}
+    token = authorization.split(" ", 1)[1]
+    agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
+    version = next((a["version_id"] for a in agents if a["name"] == name), None)
+    if version is None:
+        return head | {"error": {"code": -32001, "message": "no such agent in service"}}
+    narrowed = await services.exchange(token, task_for=version)
+    session_id, trace_id = new_id("ses"), new_id("trc")
+    check = {
+        "checkpoint": "input",
+        "agent_version_id": version,
+        "trace_id": trace_id,
+        "org_id": claims.org_id,
+        "content": {"text": text},
+    }
+    checked = await services.call("POST", "GUARDRAIL", "/v1/check", narrowed, check)
+    if checked["action"] in ("block", "escalate") or not text.strip():
+        return head | {"error": {"code": -32602, "message": "the task was refused"}}
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute(
+            "INSERT INTO sessions (org_id, session_id, subtenant_id, user_id, channel, agent_name) VALUES ($1,$2,$3,$4,'a2a',$5)",
+            claims.org_id, session_id, claims.subtenant_id, claims.sub, name,
+        )  # fmt: skip
+    envelope = Envelope.model_validate(
+        {
+            "request_id": new_id("req"), "session_id": session_id, "trace_id": trace_id, "org_id": claims.org_id,
+            "subtenant_id": claims.subtenant_id, "channel": "a2a", "content": {"text": checked["content"]["text"]},
+            "actor": {"user_id": claims.sub, "roles": claims.roles, "auth_strength": "delegated"},
+            "target_agent": name, "trigger": {"type": "message"}, "received_at": datetime.now(UTC),
+        }
+    )  # fmt: skip
+    with request_trace(trace_id), span("channel", "a2a"):
+        run = await services.call(
+            "POST", "RUNTIME", "/v1/runs", narrowed, {"envelope": envelope.model_dump(mode="json")}
+        )
+    state, out = "working", {}
+    for _ in range(300):
+        out = await services.call("GET", "RUNTIME", f"/v1/runs/{run['run_id']}", narrowed)
+        if out["outcome"] or out["status"] == "waiting":
+            state = STATES.get(out["outcome"] or "", "input-required")
+            break
+        await asyncio.sleep(0.3)
+    result = {"kind": "task", "id": run["run_id"], "contextId": session_id, "status": {"state": state}}
+    if out.get("answer"):
+        result["artifacts"] = [
+            {"artifactId": run["run_id"], "parts": [{"kind": "text", "text": out["answer"]}]}
+        ]
+    return head | {"result": result}
+
+
 # ---- Events and schedules start agents (CHAN-F06, ORCH-F09). Only workflow-worker calls these. ----
 
 
@@ -563,6 +819,19 @@ async def start_from_event(body: Triggered) -> dict[str, str]:
 PORTAL = [
     ("GET", r"kill-switch(/targets)?", "REGISTRY"),
     ("POST", r"kill-switch", "REGISTRY"),
+    ("GET", r"agents|tools|reviews/pending|versions/ver_[0-9A-Z]{26}", "REGISTRY"),
+    ("POST", r"versions/ver_[0-9A-Z]{26}/(submit|reviews)", "REGISTRY"),
+    ("GET", r"prompts", "CONTEXT"),
+    ("GET", r"collections", "KNOWLEDGE"),
+    ("GET", r"templates|runs|runs/prv_[0-9A-Z]{26}|intakes", "PROVISIONING"),
+    (
+        "POST",
+        r"templates/[a-z]+/build|drafts|definitions:(validate|apply)|intakes(/int_[0-9A-Z]{26})?",
+        "PROVISIONING",
+    ),
+    ("GET", r"playground/scenarios|datasets", "EVAL"),
+    ("POST", r"playground", "EVAL"),
+    ("GET", r"labels/[a-z_]+", "APPROVAL"),
     ("GET", r"interactions", "AUDIT"),
     ("GET", r"traces/trc_[0-9A-Z]{26}/evidence", "AUDIT"),
     ("GET", r"verify", "AUDIT"),

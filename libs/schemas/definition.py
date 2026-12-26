@@ -53,7 +53,9 @@ class PatternStep(Part):
     """One step of an agent without code. platform_sdk/steps.py runs them and explains each type."""
 
     id: Word
-    type: Literal["agentic", "tool", "parallel_tools", "policy", "approval", "wait", "notify", "answer"]
+    type: Literal[
+        "agentic", "tool", "parallel_tools", "policy", "approval", "wait", "notify", "delegate", "answer"
+    ]
     when: When | None = None
     progress: Text | None = None
     escalates: bool = False
@@ -78,6 +80,7 @@ class PatternStep(Part):
     event: Word | None = None
     deadline_hours: Annotated[float, Field(gt=0, le=2160)] | None = None
     say: Text | None = None
+    agent: Slug | None = None
     channel: Word | None = None
     subject: Text | None = None
     text: Text | None = None
@@ -89,7 +92,7 @@ class PatternStep(Part):
         needs = {
             "tool": ["tool"], "parallel_tools": ["tools"], "policy": ["package", "input"], "answer": ["text"],
             "approval": ["action", "key", "summary", "deadline_hours"], "wait": ["event", "key", "deadline_hours"],
-            "notify": ["channel", "text"],
+            "notify": ["channel", "text"], "delegate": ["agent", "text"],
         }.get(self.type, [])  # fmt: skip
         if missing := [n for n in needs if not getattr(self, n)]:
             raise ValueError(f"a {self.type} step needs {', '.join(missing)}")

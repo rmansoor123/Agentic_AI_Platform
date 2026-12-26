@@ -9,11 +9,13 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
+import yaml
 from common.auth import Claims, require_claims
 from common.clients import Services
 from common.config import env
+from common.embedding import as_vector
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
@@ -21,7 +23,9 @@ from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field, model_validator
 from schemas.definition import MAX_BYTES, Problem, check, json_schema, line_of, parse
+from schemas.templates import TEMPLATES, Answers, build
 
+from provisioning_service.intake import Idea, alike, score, tier, vectors
 from provisioning_service.validate import Catalog, references
 
 log = logging.getLogger("provisioning-service")
@@ -237,6 +241,136 @@ def layers(d: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+@app.get("/v1/templates")
+async def templates(_: Admin) -> list[dict[str, Any]]:
+    return [{"template": k} | {x: t[x] for x in ("title", "about", "needs")} for k, t in TEMPLATES.items()]
+
+
+@app.post("/v1/templates/{name}/build")
+async def from_template(name: str, body: Answers, claims: Admin) -> dict[str, Any]:
+    """A definition, its prompt and first eval cases. Nothing is stored."""
+    if name not in TEMPLATES:
+        raise PlatformError("NOT_FOUND", "no such template")
+    out = build(name, body)
+    out["definition"]["metadata"]["org_id"] = claims.org_id
+    return out | {"yaml": yaml.safe_dump(out["definition"], sort_keys=False, allow_unicode=True, width=120)}
+
+
+class Draft(DefinitionIn):
+    prompts: list[dict[str, str]] = Field(default=[], max_length=20)
+    dataset: dict[str, Any] | None = None
+
+
+@app.post("/v1/drafts")
+async def draft(body: Draft, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    """Registers a version that serves nobody, so it can be tried in the playground. Applying the same definition later
+    puts exactly this version in service."""
+    token = authorization.split(" ", 1)[1]
+    if body.definition is None:
+        definition, _, problems = parse(body.text or "")
+        if definition is None or problems:
+            return {"valid": False, "problems": [p.model_dump() for p in problems]}
+    else:
+        definition = body.definition
+    for p in body.prompts:
+        await services.call("POST", "CONTEXT", "/v1/prompts", token, p)
+    if body.dataset:
+        await services.call("POST", "EVAL", "/v1/datasets", token, body.dataset)
+    verdict, _ = await verdict_on(DefinitionIn(definition=definition), claims, token)
+    if not verdict.valid:
+        return verdict.model_dump()
+    new = {"semver": semver_of(definition), "definition": definition}
+    made = await services.call("POST", "REGISTRY", "/v1/agents/versions", token, new)
+    return verdict.model_dump() | {"version_id": made["version_id"], "semver": new["semver"]}
+
+
+def semver_of(definition: dict[str, Any]) -> str:
+    return "c-" + hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:12]
+
+
+# ---- Ideas for new agents ----
+
+
+async def jobs_of_agents(token: str) -> list[dict[str, Any]]:
+    """What each agent in service is for."""
+
+    async def one(a: dict[str, Any]) -> dict[str, Any]:
+        d = (await services.call("GET", "REGISTRY", f"/v1/versions/{a['version_id']}", token))["definition"]
+        purpose = d.get("purpose", {})
+        return {
+            "kind": "agent",
+            "name": a["name"],
+            "text": f"{purpose.get('goal', '')}. {', '.join(purpose.get('in_scope', []))}",
+        }
+
+    agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
+    return list(await asyncio.gather(*(one(a) for a in agents if a["version_id"])))
+
+
+@app.post("/v1/intakes", status_code=201)
+async def submit_idea(body: Idea, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    existing = await jobs_of_agents(authorization.split(" ", 1)[1])
+    mine, *theirs = await asyncio.to_thread(
+        vectors, [f"{body.title}. {body.problem}", *(e.pop("text") for e in existing)]
+    )
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT intake_id, title, vector::text AS vector FROM agent_intakes WHERE status<>'declined' LIMIT 500"
+        )
+        others = [e | {"vector": v} for e, v in zip(existing, theirs, strict=True)] + [
+            {
+                "kind": "idea",
+                "name": r["title"],
+                "intake_id": r["intake_id"],
+                "vector": json.loads(r["vector"]),
+            }
+            for r in rows
+        ]
+        similar, points, new = alike(mine, others), score(body), new_id("int")
+        await conn.execute(
+            "INSERT INTO agent_intakes (org_id, intake_id, title, problem, answers, score, tier, similar_to, vector, submitted_by)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::vector,$10)",
+            claims.org_id, new, body.title, body.problem, json.dumps(body.model_dump() | {"score": points}), points["total"], tier(body),
+            json.dumps(similar), as_vector(mine), claims.sub,
+        )  # fmt: skip
+    return {"intake_id": new, "score": points, "tier": tier(body), "similar_to": similar}
+
+
+@app.get("/v1/intakes")
+async def ideas(claims: Admin) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT intake_id, title, problem, answers, score, tier, similar_to, status, note, submitted_by, created_at"
+            " FROM agent_intakes ORDER BY status<>'new', score DESC, created_at DESC LIMIT 200"
+        )
+    return [
+        dict(r)
+        | {
+            "answers": json.loads(r["answers"]),
+            "similar_to": json.loads(r["similar_to"]),
+            "score": float(r["score"]),
+        }
+        for r in rows
+    ]
+
+
+class IdeaDecision(BaseModel):
+    status: Literal["accepted", "declined"]
+    note: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/v1/intakes/{intake_id}")
+async def decide_idea(intake_id: str, body: IdeaDecision, claims: Admin) -> dict[str, str]:
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE agent_intakes SET status=$2, note=$3, decided_by=$4, updated_at=now() WHERE intake_id=$1 AND status='new' RETURNING 1",
+            intake_id, body.status, body.note, claims.sub,
+        )  # fmt: skip
+    if not done:
+        raise PlatformError("NOT_FOUND", "no such open idea")
+    return {"intake_id": intake_id, "status": body.status}
+
+
 @app.post("/v1/definitions:apply")
 async def apply(body: Apply, claims: Admin, authorization: Auth) -> dict[str, Any]:
     """Sets up everything a definition asks for. It stops where a person or the evals must decide, and says so."""
@@ -246,8 +380,7 @@ async def apply(body: Apply, claims: Admin, authorization: Auth) -> dict[str, An
     verdict, definition = await verdict_on(body, claims, token)
     if definition is None or not verdict.valid:
         return {"run_id": None, "status": "invalid", "steps": []} | verdict.model_dump()
-    content = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
-    run = new_run(definition["metadata"]["name"], "apply", claims.sub, body.semver or f"c-{content[:12]}")
+    run = new_run(definition["metadata"]["name"], "apply", claims.sub, body.semver or semver_of(definition))
     await save(claims.org_id, run)
     try:
         await roll_out(run, body, definition, token)

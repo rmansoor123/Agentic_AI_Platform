@@ -415,8 +415,8 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
         )  # its history is about to be read
         run = dict(
             await conn.fetchrow(
-                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until, dry_run)"
-                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10) RETURNING *",
+                "INSERT INTO runs (org_id, run_id, session_id, subtenant_id, user_id, version_id, trace_id, envelope, lease_until, dry_run, tool_limits)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10, $11) RETURNING *",
                 claims.org_id,
                 new_id("run"),
                 e.session_id,
@@ -427,6 +427,7 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
                 await seal_json(conn, claims.org_id, e.subtenant_id, e.model_dump(mode="json")),
                 LEASE_S,
                 claims.dry_run,
+                claims.limits,
             )
         )
     launch(claims, token, run, version["definition"], {})

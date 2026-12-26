@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 import httpx
 import yaml
@@ -27,7 +28,7 @@ from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 
 from eval_service.benchmark import answered, verdict
-from eval_service.cases import Case, Question
+from eval_service.cases import Case, Event, Question
 from eval_service.gate import decide, strictest, thresholds
 from eval_service.labels import Labels, trace_hex
 from eval_service.live import breach, cluster, difference, points, sample_size
@@ -131,7 +132,13 @@ async def sandbox_token(org: str, user: str, merchant: str, role: str) -> str:
 
 
 async def turn(
-    token: str, agent: str, version: str, text: str, confirm: str, session: str | None
+    token: str,
+    agent: str,
+    version: str,
+    text: str,
+    confirm: str,
+    session: str | None,
+    event: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     sent = await services.call(
         "POST",
@@ -144,6 +151,7 @@ async def turn(
             "target_agent": agent,
             "agent_version_id": version,
             "session_id": session,
+            "event": event,
         },
     )
     while True:
@@ -254,9 +262,10 @@ async def play(org: str, eval_run: str, version: str, case: Case, judged: bool) 
     outcome, failures, started = "failed", [], time.monotonic()
     try:
         fixture = {"subtenant_id": merchant, "scenario": case.fixtures.scenario, "overrides": state}
-        await services.call(
-            "POST", "FIXTURES", "/fixtures", await token_for(org, env("EVAL_ADMIN", "usr_admin")), fixture
-        )
+        if case.fixtures.scenario != "NONE":
+            await services.call(
+                "POST", "FIXTURES", "/fixtures", await token_for(org, env("EVAL_ADMIN", "usr_admin")), fixture
+            )
         await plant(org, merchant, slug, case.fixtures.plant)
         session, token = None, await sandbox_token(org, user, merchant, role)
         started = time.monotonic()
@@ -268,7 +277,8 @@ async def play(org: str, eval_run: str, version: str, case: Case, judged: bool) 
                     text = await customer_says(token, eval_run, case, dialogue)
                 dialogue.append({"role": "user", "content": text})
                 try:
-                    run, session = await turn(token, case.agent, version, text, case.confirm, session)
+                    event = case.event.model_dump() if case.event else None
+                    run, session = await turn(token, case.agent, version, text, case.confirm, session, event)
                 except PlatformError as exc:
                     if exc.code != "POLICY_DENIED":
                         raise
@@ -471,6 +481,63 @@ def background(job: Coroutine[Any, Any, Any]) -> None:
     task = asyncio.create_task(job)
     tasks.add(task)
     task.add_done_callback(tasks.discard)
+
+
+class Playground(BaseModel):
+    """One conversation with up to two versions of an agent, side by side, against the sandbox (DEV-F10)."""
+
+    versions: list[str] = Field(min_length=1, max_length=2)
+    text: str = Field(min_length=1, max_length=4000)
+    scenario: str = Field(default="NONE", pattern=r"^[A-Z-]{3,40}$")
+    overrides: dict[str, str | int | float | bool] = {}
+    role: str = Field(default="user", pattern=r"^[a-z_]+$")
+    confirm: Literal["approved", "rejected"] = "approved"
+    event: Event | None = None
+
+
+@app.get("/v1/playground/scenarios")
+async def scenarios(_: Admin) -> list[str]:
+    listed = yaml.safe_load((Path(env("PACK_DIR", "packs/merchant")) / "scenarios.yaml").read_text())
+    return ["NONE", "SCN-SHOP", *listed]
+
+
+@app.post("/v1/playground")
+async def playground(body: Playground, claims: Admin) -> list[dict[str, Any]]:
+    """Nothing here can touch a live system: the versions run with sandbox tokens, like every eval."""
+
+    async def one(version_id: str) -> dict[str, Any]:
+        version, slug = await version_of(claims.org_id, version_id), uuid4().hex[:12]
+        user, merchant, started = f"usr_ev_{slug}", f"mer_ev_{slug}", time.monotonic()
+        if body.scenario != "NONE":
+            fixture = {"subtenant_id": merchant, "scenario": body.scenario, "overrides": body.overrides}
+            staff = await token_for(claims.org_id, env("EVAL_ADMIN", "usr_admin"))
+            await services.call("POST", "FIXTURES", "/fixtures", staff, fixture)
+        token = await sandbox_token(claims.org_id, user, merchant, body.role)
+        event = body.event.model_dump() if body.event else None
+        out = {"version_id": version_id, "agent": version["name"], "semver": version["semver"]}
+        try:
+            async with asyncio.timeout(CASE_TIMEOUT_S):
+                run, _ = await turn(token, version["name"], version_id, body.text, body.confirm, None, event)
+        except TimeoutError:
+            return out | {"error": "no answer in time", "calls": []}
+        except PlatformError as exc:
+            return out | {"error": exc.detail, "calls": []}
+        async with db.tx(claims.org_id) as conn:
+            calls = await conn.fetch(
+                "SELECT tool, result_status AS status, redacted_inputs AS arguments, latency_ms FROM tool_call_records"
+                " WHERE trace_id=$1 ORDER BY created_at",
+                run["trace_id"],
+            )
+            cost = await conn.fetchval(
+                "SELECT coalesce(sum(cost_usd), 0) FROM cost_records WHERE trace_id=$1", run["trace_id"]
+            )
+        return out | {
+            "answer": run["answer"], "outcome": run["outcome"], "error": run["error"], "trace_id": run["trace_id"],
+            "seconds": round(time.monotonic() - started, 1), "cost_usd": float(cost),
+            "calls": [dict(c) | {"arguments": json.loads(c["arguments"])} for c in calls],
+        }  # fmt: skip
+
+    return list(await asyncio.gather(*(one(v) for v in body.versions)))
 
 
 @app.post("/v1/runs", status_code=202)

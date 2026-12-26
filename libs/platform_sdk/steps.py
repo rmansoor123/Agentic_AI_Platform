@@ -7,6 +7,7 @@ policy          a rule set decides; the model cannot change the result
 approval        a reviewer decides from a queue; the run waits for as long as that takes
 wait            a business event or the deadline, whichever comes first
 notify          a message to the user on another channel
+delegate        a task for another agent, which gets no more rights than this one has
 answer          the final text, written by the definition
 
 Arguments and texts may contain {step.field}, {event.field} and {text}. One placeholder alone keeps its type.
@@ -212,6 +213,8 @@ def build(definition: dict[str, Any]) -> AgentGraph:
             return after(state, result, step) | {"seen": [*state.get("seen", []), *map(json.dumps, outs)]}
         if kind == "policy":
             return after(state, await ctx.policy(step["package"], fill(step["input"], known)), step)
+        if kind == "delegate":
+            return after(state, await ctx.delegate(step["agent"], str(fill(step["text"], known))), step)
         if kind == "notify":
             text = str(fill(step["text"], known))
             sent = await ctx.notify(

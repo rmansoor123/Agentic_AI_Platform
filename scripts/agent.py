@@ -1,17 +1,29 @@
-"""The agent command line.
+"""The agent command line. A new agent is a folder: agent.yaml, prompts/<key>.md and evals/golden.jsonl.
 
-uv run python scripts/agent.py validate packs/merchant/agents/merchant-support.yaml     check a definition, change nothing
-uv run python scripts/agent.py apply FILE [--semver 1.2.0]    set up everything it asks for; run it again to continue
-uv run python scripts/agent.py apply FILE --skip-evals "why"  put it in service without evals; the reason is recorded
+agent init support my-helper --goal "…" --tools knowledge.search_knowledge --collections help-center   make the folder from a template
+agent run agents/my-helper "a question" [--scenario SCN-SHOP]    try it against made-up systems; nothing live is touched
+agent eval agents/my-helper                                      play its eval cases; the result decides about the release
+agent deploy agents/my-helper                                    put it in service, as far as reviews and evals allow; repeat to continue
+agent status [my-helper]                                         what is in service, and what a version waits for
+agent validate FILE                                              check a definition, change nothing
+agent apply FILE [--semver 1.2.0] [--skip-evals "why"]           like deploy, for a definition alone; a reason instead of evals is recorded
+
+agent = uv run python scripts/agent.py
 """
 
 import argparse
+import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import httpx
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libs"))
+from schemas.templates import TEMPLATES, Answers, build, number  # noqa: E402
 
 WHO = {
     "org_id": os.environ.get("AGENT_ORG", "org_demo"),
@@ -24,6 +36,7 @@ def port(name: str, default: int) -> str:
 
 
 IDENTITY, PROVISIONING = port("PORT_IDENTITY", 18001), port("PORT_PROVISIONING", 18017)
+REGISTRY, EVAL = port("PORT_REGISTRY", 18002), port("PORT_EVAL", 18010)
 
 
 def call(method: str, url: str, body: Any = None, confirm: bool = False) -> Any:
@@ -37,7 +50,7 @@ def call(method: str, url: str, body: Any = None, confirm: bool = False) -> Any:
                 IDENTITY + "/v1/dev/step-up", json=code, headers={"Authorization": f"Bearer {token}"}
             )
             token = r.raise_for_status().json()["access_token"]
-        r = httpx.request(method, url, json=body, headers={"Authorization": f"Bearer {token}"}, timeout=60)
+        r = httpx.request(method, url, json=body, headers={"Authorization": f"Bearer {token}"}, timeout=150)
     except httpx.HTTPError as exc:
         sys.exit(f"the platform does not answer ({exc}); is it running? make up")
     if r.status_code >= 400:
@@ -52,11 +65,129 @@ def read(file: Path) -> str:
         sys.exit(f"cannot read {file}: {exc}")
 
 
+def init(a: argparse.Namespace) -> int:
+    folder = a.into / a.name
+    if folder.exists():
+        sys.exit(f"{folder} exists already; choose another name")
+    split = lambda text: [x.strip() for x in text.split(",") if x.strip()]  # noqa: E731
+    answers = Answers(
+        name=a.name, goal=a.goal, owner_team=a.owner, accountable_user=a.accountable, cost_center=a.cost_center,
+        in_scope=split(a.in_scope or a.goal), out_of_scope=split(a.out_of_scope), tools=split(a.tools),
+        collections=split(a.collections), data_classes=split(a.data_classes), event=a.event, notify=a.notify,
+        instructions=f"You are an assistant with one job: {a.goal}. Be brief and concrete.",
+    )  # fmt: skip
+    made = build(a.template, answers)
+    made["definition"]["metadata"]["org_id"] = WHO["org_id"]
+    (folder / "prompts").mkdir(parents=True)
+    (folder / "evals").mkdir()
+    (folder / "agent.yaml").write_text(
+        yaml.safe_dump(made["definition"], sort_keys=False, allow_unicode=True, width=120)
+    )
+    (folder / "prompts" / "system.md").write_text(made["prompts"][0]["template"])
+    (folder / "evals" / "golden.jsonl").write_text(
+        "".join(json.dumps(c) + "\n" for c in made["dataset"]["cases"])
+    )
+    print(
+        f'{folder}: agent.yaml, prompts/system.md, evals/golden.jsonl\nnext: agent run {folder} "a question"'
+    )
+    return 0
+
+
+def load(folder: Path) -> dict[str, Any]:
+    """The folder as one draft. Prompt and dataset versions follow from their text, so editing a file is all it takes."""
+    d = yaml.safe_load(read(folder / "agent.yaml"))
+    prompts, name = [], d["metadata"]["name"]
+    for key in d["instructions"]["prompts"]:
+        if (file := folder / "prompts" / f"{key}.md").exists():
+            text = file.read_text()
+            prompt = {
+                "name": name if key == "system" else f"{name}-{key}",
+                "version": f"1.{number(text)}",
+                "template": text,
+            }
+            d["instructions"]["prompts"][key] = f"{prompt['name']}@{prompt['version']}"
+            prompts.append(prompt)
+    draft: dict[str, Any] = {"definition": d, "prompts": prompts}
+    if (file := folder / "evals" / "golden.jsonl").exists():
+        text = file.read_text()
+        cases = [json.loads(line) for line in text.splitlines() if line.strip()]
+        data = {"name": f"{name}-golden", "version": number(text), "kind": "golden", "cases": cases}
+        others = [r for r in d["evals"]["datasets"] if r.partition("@")[0] != data["name"]]
+        d["evals"]["datasets"] = [f"{data['name']}@v{data['version']}", *others]
+        draft["dataset"] = data
+    return draft
+
+
+def register(folder: Path) -> tuple[dict[str, Any], str]:
+    draft = load(folder)
+    out = call("POST", PROVISIONING + "/v1/drafts", draft)
+    if not out["valid"]:
+        sys.exit(report(folder / "agent.yaml", out))
+    return draft["definition"], out["version_id"]
+
+
+def run(a: argparse.Namespace) -> int:
+    _, version = register(a.folder)
+    body: dict[str, Any] = {"versions": [version], "text": a.text, "scenario": a.scenario, "role": a.role}
+    if a.event:
+        name, _, key = a.event.partition(":")
+        body["event"] = {"name": name, "key": key}
+    [out] = call("POST", EVAL + "/v1/playground", body)
+    for c in out["calls"]:
+        print(f"  {c['tool']} {json.dumps(c['arguments'])}: {c['status']}")
+    print(
+        out.get("answer") or "",
+        f"\n[{out.get('outcome')}] {out.get('seconds')} s, ${out.get('cost_usd', 0):.4f}, {out.get('trace_id')}",
+    )
+    if out["error"]:
+        print(f"stopped: {out['error']}")
+    return 1 if out["error"] else 0
+
+
+def evaluate(a: argparse.Namespace) -> int:
+    _, version = register(a.folder)
+    gate = call("POST", EVAL + "/v1/gate", {"agent_version_id": version, "judge": a.judge})
+    print(f"{gate['cases']} cases from {', '.join(gate['datasets'])}")
+    while (out := call("GET", f"{EVAL}/v1/gate/{gate['gate_id']}"))["status"] == "running":
+        time.sleep(1)
+    for name, value in (out.get("metrics") or {}).items():
+        print(f"  {name:24}{value}")
+    for v in out.get("violations", []):
+        print(
+            f"  {'BLOCKS' if v['type'] == 'hard' else 'missed'}: {v['metric']} is {v['value']}, the limit is {v['threshold']}"
+        )
+    for f in out.get("failing_cases", []):
+        print(f"  failed {f['case_id']}: {'; '.join(f['failures'])}")
+    print(f"{out.get('decision', out['status'])}")
+    return 0 if out.get("decision") == "pass" else 1
+
+
+def deploy(a: argparse.Namespace) -> int:
+    definition, _ = register(a.folder)
+    return rolled_out(a.folder / "agent.yaml", {"definition": definition, "bypass_reason": a.skip_evals})
+
+
+def status(a: argparse.Namespace) -> int:
+    if not a.name:
+        for x in call("GET", REGISTRY + "/v1/agents"):
+            print(f"{x['name']:28}{x['status']:12}{x['risk_tier']:4}{x['semver']}")
+        return 0
+    for v in call("GET", f"{REGISTRY}/v1/agents/{a.name}/versions"):
+        print(f"{v['semver']:18}{v['stage']:12}{'evals: ' + (v['decision'] or 'none'):16}{v['version_id']}")
+    for r in call("GET", f"{PROVISIONING}/v1/runs?agent={a.name}")[:1]:
+        last = r["steps"][-1] if r["steps"] else {"step": "", "detail": ""}
+        print(f"last deploy: {r['status'].replace('_', ' ')} ({last['step']}: {last['detail']})")
+    return 0
+
+
 def apply(a: argparse.Namespace) -> int:
-    body = {"text": read(a.file), "semver": a.semver, "bypass_reason": a.skip_evals}
-    out = call("POST", PROVISIONING + "/v1/definitions:apply", body, confirm=bool(a.skip_evals))
+    return rolled_out(a.file, {"text": read(a.file), "semver": a.semver, "bypass_reason": a.skip_evals})
+
+
+def rolled_out(file: Path, body: dict[str, Any]) -> int:
+    out = call("POST", PROVISIONING + "/v1/definitions:apply", body, confirm=bool(body["bypass_reason"]))
     if out["status"] == "invalid":
-        return report(a.file, out)
+        return report(file, out)
     for s in out["steps"]:
         print(f"  {s['state']:9}{s['step']:24}{s['detail']}")
     print(f"{out['agent']}: {out['status'].replace('_', ' ')}  ({out['run_id']})")
@@ -89,6 +220,40 @@ def main() -> int:
     s.add_argument("--semver", help="made from the content if left out")
     s.add_argument("--skip-evals", metavar="REASON", help="needs a second factor; the reason is recorded")
     s.set_defaults(run=apply)
+    n = commands.add_parser("init", help="a new agent from a template")
+    n.add_argument("template", choices=list(TEMPLATES))
+    n.add_argument("name")
+    n.add_argument("--goal", required=True)
+    n.add_argument("--tools", default="", help="names, separated by commas")
+    n.add_argument("--collections", default="")
+    n.add_argument("--in-scope", default="")
+    n.add_argument("--out-of-scope", default="legal or tax advice")
+    n.add_argument("--data-classes", default="internal")
+    n.add_argument("--event", help="the business event that starts it")
+    n.add_argument("--notify", help="channel for the result when nobody is in a chat")
+    n.add_argument("--owner", default="platform-team")
+    n.add_argument("--accountable", default="owner@demo.example")
+    n.add_argument("--cost-center", default="PLT-1")
+    n.add_argument("--into", type=Path, default=Path("agents"))
+    n.set_defaults(run=init)
+    r = commands.add_parser("run", help="try it against made-up systems")
+    r.add_argument("folder", type=Path)
+    r.add_argument("text")
+    r.add_argument("--scenario", default="NONE")
+    r.add_argument("--role", default="user")
+    r.add_argument("--event", metavar="NAME:KEY")
+    r.set_defaults(run=run)
+    e = commands.add_parser("eval", help="play its eval cases")
+    e.add_argument("folder", type=Path)
+    e.add_argument("--judge", type=int, default=0, help="how many cases a judge model also scores")
+    e.set_defaults(run=evaluate)
+    d = commands.add_parser("deploy", help="put it in service")
+    d.add_argument("folder", type=Path)
+    d.add_argument("--skip-evals", metavar="REASON", help="needs a second factor; the reason is recorded")
+    d.set_defaults(run=deploy)
+    t = commands.add_parser("status", help="what is in service")
+    t.add_argument("name", nargs="?")
+    t.set_defaults(run=status)
     a = p.parse_args()
     return int(a.run(a))
 

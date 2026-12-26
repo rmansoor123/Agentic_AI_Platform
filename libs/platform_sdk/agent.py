@@ -183,6 +183,21 @@ class AgentContext:
         body = {"package": package, "input": facts, "trace_id": self.envelope.trace_id}
         return await self._retry("POLICY", "/v1/evaluate", body)
 
+    async def delegate(self, agent: str, text: str) -> dict[str, Any]:
+        """Hand a task to another agent and wait for its answer (ORCH-F10). It gets only the tools that both of us have."""
+        body = {
+            "jsonrpc": "2.0", "id": self.run_id, "method": "message/send",
+            "params": {"message": {"role": "user", "messageId": self.run_id, "parts": [{"kind": "text", "text": text}]}},
+        }  # fmt: skip
+        out = await self._services.call("POST", "CHANNEL", f"/a2a/{agent}", self.token, body)
+        if "error" in out:
+            raise StopRun("delegation_failed")
+        task = out["result"]
+        said = " ".join(
+            p["text"] for a in task.get("artifacts", []) for p in a["parts"] if p["kind"] == "text"
+        )
+        return {"state": task["status"]["state"], "answer": said, "task_id": task["id"]}
+
     async def request_approval(
         self, action: str, *, key: str, summary: str, evidence: dict[str, Any], levels: int = 1
     ) -> None:

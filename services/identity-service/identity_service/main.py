@@ -327,7 +327,7 @@ async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> 
     allow_service(x_service_key, f"renew:{body.purpose}")
     async with db.tx(body.org_id) as conn:
         row = await conn.fetchrow(
-            "SELECT r.user_id, r.subtenant_id, r.version_id, u.roles, u.subtenant_ids FROM runs r"
+            "SELECT r.user_id, r.subtenant_id, r.version_id, r.tool_limits, u.roles, u.subtenant_ids FROM runs r"
             " JOIN users u USING (org_id, user_id) JOIN agent_versions v USING (org_id, version_id)"
             " JOIN agent_identities i USING (org_id, version_id)"
             " WHERE i.status='active' AND r.run_id = $1 AND CASE $2 WHEN 'continue' THEN r.status IN ('running','waiting')"
@@ -343,5 +343,6 @@ async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> 
         subtenant_id=row["subtenant_id"],
         roles=row["roles"],
         actor=row["version_id"],
+        limits=row["tool_limits"],
     )
     return TokenResponse(access_token=sign(claims, env("JWT_PRIVATE_KEY")))

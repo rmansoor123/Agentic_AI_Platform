@@ -22,6 +22,7 @@ def url(name: str, default: int) -> str:
 
 IDENTITY, REGISTRY = url("PORT_IDENTITY", 18001), url("PORT_REGISTRY", 18002)
 APPROVAL, GATEWAY = url("PORT_APPROVAL", 18004), url("PORT_MCP", 18005)
+EVAL_URL = url("PORT_EVAL", 18010)
 PG = f"127.0.0.1:{os.environ.get('PORT_POSTGRES', '18432')}/platform"
 PUSH = "merchant-devices.push_firmware_update"
 

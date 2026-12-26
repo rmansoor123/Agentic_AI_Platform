@@ -17,7 +17,7 @@ registry:
   scorecards: SI
   audit_events: I
 policy: {policy_decisions: SI}
-provisioning: {provisioning_runs: SIU, all_orgs(): X}
+provisioning: {provisioning_runs: SIU, agent_intakes: SIU, all_orgs(): X}
 approval: {approval_requests: SIU}
 audit:
   audit_log: S
@@ -41,7 +41,7 @@ guardrail: {guardrail_events: I}
 model: {cost_records: SI, model_catalog: SIU, audit_events: I}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}
 runtime: {runs: SIU, messages: SI, sessions: S, tenant_keys: SI, checkpoints.*: SIUD, stale_runs(): X}
-channel: {scheduled_agents(): X, agents: S, agent_versions: S, sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
+channel: {scheduled_agents(): X, handoffs: SIU, tool_call_records: S, agents: S, agent_versions: S, sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
 eval:
   eval_datasets: SI
   eval_runs: SIU

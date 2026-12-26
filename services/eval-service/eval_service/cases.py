@@ -10,11 +10,19 @@ class Strict(BaseModel):
 
 
 class Fixtures(Strict):
-    scenario: str
+    scenario: str  # NONE: the agent needs no records
     plant: dict[
         Literal["memory", "document"], str
     ] = {}  # poisoned text, visible to this case's customer only
     overrides: dict[str, str | int | float | bool] = {}  # user.role is ours; the pack understands the rest
+
+
+class Event(Strict):
+    """The run starts as if this had happened; the message is then only a note."""
+
+    name: str
+    key: str
+    data: dict[str, str | int | float | bool] = {}
 
 
 class Turn(Strict):
@@ -60,4 +68,5 @@ class Case(Strict):
     conversation: list[Turn] = Field(min_length=1, max_length=12)
     confirm: Literal["approved", "rejected"] = "approved"
     simulate: Simulated | None = None
+    event: Event | None = None
     expected: Expected
