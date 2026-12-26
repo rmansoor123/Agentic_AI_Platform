@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from finops_service import jobs
 from finops_service.metrics import collect, render
+from finops_service.portfolio import portfolio
 
 db: TenantDB
 
@@ -46,6 +47,7 @@ def admin(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
 
 
 Admin = Annotated[Claims, Depends(admin)]
+Month = Annotated[str | None, Query(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")]
 
 
 @app.get("/metrics", include_in_schema=False)
@@ -151,7 +153,7 @@ def table(rows: list[dict[str, Any]], form: str, name: str) -> Response:
 @app.get("/v1/showback", response_model=None)
 async def showback(
     claims: Admin,
-    month: Annotated[str | None, Query(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")] = None,
+    month: Month = None,
     form: Annotated[Literal["json", "csv", "md"], Query(alias="format")] = "json",
 ) -> Response | list[dict[str, Any]]:
     """What each team's agents cost in a month, live conversations and evals apart (OPS-F04)."""
@@ -172,3 +174,23 @@ async def showback(
             await note(conn, claims, "report.exported", {"report": "showback", "month": chosen})
     found = [{"month": chosen} | dict(r) for r in rows]
     return found if form == "json" else table(found, form, f"showback-{chosen}")
+
+
+@app.get("/v1/portfolio", response_model=None)
+async def the_portfolio(
+    claims: Admin,
+    month: Month = None,
+    form: Annotated[Literal["json", "csv", "md"], Query(alias="format")] = "json",
+) -> Response | list[dict[str, Any]]:
+    """Every agent in service: what it returns, what it costs, and what to do about it (REG-F04, OPS-F03)."""
+    chosen = month or f"{datetime.now(UTC):%Y-%m}"
+    async with db.tx(claims.org_id) as conn:
+        rows = await portfolio(conn, date.fromisoformat(f"{chosen}-01"))
+        if form != "json":
+            await note(conn, claims, "report.exported", {"report": "portfolio", "month": chosen})
+    if form == "json":
+        return rows
+    flat = [
+        {"month": chosen} | {k: v for k, v in r.items() if k not in ("slos", "kpis", "budgets")} for r in rows
+    ]
+    return table(flat, form, f"portfolio-{chosen}")

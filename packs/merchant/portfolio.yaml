@@ -1,0 +1,3 @@
+# What one solved case is worth, for the portfolio page (REG-F04). These are assumptions, not measurements: a support
+# call of about six minutes at 40 USD an hour, with overhead. Change them when finance has a real number.
+merchant-support: {usd_per_resolved_case: 5.50, basis: "assumed cost of a six-minute support call"}

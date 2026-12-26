@@ -30,6 +30,7 @@ li{overflow-wrap:anywhere;margin-bottom:4px}ul{padding-left:20px;margin:4px 0}
 <main>
 <h1 id="name"></h1>
 <p class="soft">Every version and its latest scorecard. A version goes into service only after its evals pass, or with a recorded reason.</p>
+<div id="goals"></div>
 <p id="state" role="status" class="soft">Loading…</p>
 <div class="cols"><nav id="versions" aria-label="Versions"></nav><article id="card" hidden></article></div>
 </main>
@@ -73,6 +74,14 @@ function show(v){
     const live=rows.filter(v=>v.live_at&&v.identity==='active').sort((a,b)=>b.live_at.localeCompare(a.live_at))[0];
     if(live)live.inService=true;
     $('state').textContent=rows.length+(rows.length===1?' version':' versions');
+    const p=await fetch('/v1/portal/portfolio',{headers:{authorization:'Bearer '+token}}),mine=p.ok&&(await p.json()).find(a=>a.agent===agent);
+    if(mine){const have={containment_rate:mine.containment_rate,csat:mine.csat,repeat_contact_7d:mine.repeat_contact_7d,cost_per_resolved_case:mine.cost_per_resolved_case},pc=v=>v===null||v===undefined?'not known yet':(v*100).toFixed(1)+'%';
+      const names={availability:'Availability',latency_p95_s:'95% of first answers within',quality_floor_task_success:'Tasks solved in evals'},label={containment_rate:'Solved without a person',csat:'Rated helpful',repeat_contact_7d:'Came back within 7 days',cost_per_resolved_case:'Cost of a solved case'};
+      const score=rows.find(v=>v.report)?.report.metrics.task_success;
+      $('goals').append(el('h2','Goals this month'),table(['Goal','Now','Target'],[
+        ...Object.entries(mine.slos).map(([k,t])=>[names[k]||words(k),k==='latency_p95_s'?(mine.p95_s===null?'not known yet':mine.p95_s+' s'):k==='quality_floor_task_success'?pc(score):k==='availability'?(mine.conversations?pc(1-mine.error_rate):'not known yet'):'',k==='latency_p95_s'?t+' s':t*100+'%']),
+        ...mine.kpis.map(k=>[label[k]||words(k),k==='cost_per_resolved_case'?(have[k]===null?'not known yet':'$'+have[k].toFixed(4)):pc(have[k]),'']),
+        ['Monthly budget','$'+mine.live_usd.toFixed(2)+' used','$'+mine.budget_usd]]))}
     for(const v of rows){const b=el('button',v.semver);b.append(el('small',stage(v)),el('small',v.decision?(v.decision==='pass'?'Passed':'Blocked'):'No scorecard',v.decision||''));
       b.onclick=()=>{document.querySelectorAll('#versions button').forEach(x=>x.removeAttribute('aria-current'));b.setAttribute('aria-current','true');show(v)};
       $('versions').append(b);if(v===(rows.find(x=>x.report)||rows[0]))b.click()}

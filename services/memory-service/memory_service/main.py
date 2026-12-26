@@ -109,17 +109,22 @@ async def ask(system: str, user: str, definition: dict[str, Any], run: Any, toke
     return str(out["choices"][0]["message"]["content"] or "")
 
 
+def promotes(m: dict[str, Any]) -> bool:
+    """A way of working that would change every conversation of an agent. Somebody else has to agree first (MEM-F10)."""
+    return m["type"] == "procedural" and m["scope"] in ("agent", "org")
+
+
 async def insert(conn: Any, claims: Claims, m: dict[str, Any], vector: str, run: Any = None) -> str:
     memory_id = new_id("mem")
     days = m.get("expires_days")
     await conn.execute(
         "INSERT INTO memories (org_id, memory_id, subtenant_id, scope, scope_id, type, content, embedding, topics, importance,"
-        " source_trace, source_user, source_version, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text::vector,$9,$10,$11,$12,$13,"
-        " now() + make_interval(days => $14))",
+        " source_trace, source_user, source_version, expires_at, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text::vector,$9,$10,$11,$12,$13,"
+        " now() + make_interval(days => $14), $15)",
         claims.org_id, memory_id, m["subtenant_id"], m["scope"], m["scope_id"], m["type"],
         await seal(conn, claims.org_id, m["subtenant_id"], m["text"]), vector,
         sorted(vocabulary().topics(m["text"])), m["importance"], run["trace_id"] if run else None,
-        m.get("source_user", claims.sub), claims.actor, days,
+        m.get("source_user", claims.sub), claims.actor, days, "proposed" if promotes(m) else "active",
     )  # fmt: skip
     return memory_id
 
@@ -275,7 +280,7 @@ class Search(BaseModel):
     top_k: int = Field(default=8, ge=1, le=20)
 
 
-VISIBLE = """(expires_at IS NULL OR expires_at > now()) AND (
+VISIBLE = """status='active' AND (expires_at IS NULL OR expires_at > now()) AND (
   (subtenant_id = $1 AND ((scope='user' AND scope_id=$2) OR (scope='subtenant' AND scope_id=$1)
     OR (scope='session' AND scope_id=$3 AND source_user=$2)))
   OR (scope='agent' AND scope_id=$4) OR (scope='org' AND $4::text IS NOT NULL))"""
@@ -371,7 +376,52 @@ async def create(body: NewMemory, claims: Caller, authorization: Auth) -> dict[s
         values["source_user"] = values["source_user"] or (
             body.scope_id if body.scope == "user" else claims.sub
         )
-        return {"memory_id": await insert(conn, claims, values, vector)}
+        if promotes(values):
+            values["source_user"] = claims.sub  # whoever proposes it, so that they cannot also approve it
+        memory_id = await insert(conn, claims, values, vector)
+        if promotes(values):
+            await note(conn, claims, "memory.proposed", {"memory_id": memory_id, "scope_id": body.scope_id})
+    return {"memory_id": memory_id, "status": "proposed" if promotes(values) else "active"}
+
+
+@app.get("/v1/memories/proposed")
+async def proposed(claims: Caller) -> list[dict[str, Any]]:
+    if not admin(claims):
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT memory_id, scope, scope_id, content, source_user AS proposed_by, created_at FROM memories"
+            " WHERE status='proposed' ORDER BY created_at"
+        )
+        return await unseal_rows(conn, rows, "content")
+
+
+class Verdict(BaseModel):
+    approve: bool
+
+
+@app.post("/v1/memories/{memory_id}/review")
+async def review(memory_id: str, body: Verdict, claims: Caller) -> dict[str, str]:
+    """A second administrator decides. Nobody approves their own proposal."""
+    if not admin(claims):
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        by = await conn.fetchval(
+            "SELECT source_user FROM memories WHERE memory_id=$1 AND status='proposed' FOR UPDATE", memory_id
+        )
+        if by is None:
+            raise PlatformError("NOT_FOUND", "no such proposal")
+        if by == claims.sub:
+            raise PlatformError("FORBIDDEN", "somebody else has to review your proposal")
+        if body.approve:
+            await conn.execute(
+                "UPDATE memories SET status='active', updated_at=now() WHERE memory_id=$1", memory_id
+            )
+        else:
+            await conn.execute("DELETE FROM memories WHERE memory_id=$1", memory_id)
+        outcome = "approved" if body.approve else "rejected"
+        await note(conn, claims, f"memory.{outcome}", {"memory_id": memory_id, "proposed_by": by})
+    return {"memory_id": memory_id, "status": outcome}
 
 
 async def editable(conn: Any, memory_id: str, claims: Claims) -> dict[str, Any]:

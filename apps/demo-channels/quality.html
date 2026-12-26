@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quality</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Quality</h1>
+<p class="soft">Alerts, trials of new versions, and changes that wait for a decision.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<section><h2>Alerts</h2><div id="alerts"></div></section>
+<section><h2>Trials</h2><p class="soft">A trial that misses its targets ends by itself. Only a person can promote one.</p><div id="trials"></div></section>
+<section><h2>Complaints that could become test cases</h2><div id="cases"></div></section>
+<section><h2>Proposed ways of working</h2><p class="soft">A second administrator has to agree before an agent uses one.</p><div id="ways"></div></section>
+</main>
+<script src="nav.js"></script>
+<script src="portal.js"></script>
+<script>
+const none=t=>el('p',t,'soft'),pct=v=>v===null||v===undefined?'–':(v*100).toFixed(0)+'%';
+const act=(text,cls,fn)=>{const b=el('button',text,cls);b.onclick=async()=>{b.disabled=true;try{await fn();await refresh()}catch(e){$('state').textContent=e.message;b.disabled=false}};return b};
+const MODE={shadow:'Replay, nobody sees it',canary:'Trial on a small share',ab:'A/B test'},STATUS={running:'running',promoted:'promoted',rolled_back:'taken out automatically',stopped:'stopped',done:'done'};
+function outcome(x){const r=x.result||{};if(x.mode==='shadow')return r.new?`Same outcome in ${pct(r.same_outcome)} of ${r.new.cases} conversations`:'';
+  return r.new?`${r.new.runs} conversations, ${pct(r.resolved.a)} solved (in service: ${r.in_service.runs}, ${pct(r.resolved.b)})${r.resolved.p_value!==null?`, chance of a coincidence ${pct(r.resolved.p_value)}`:''}`:''}
+async function refresh(){
+  const[alerts,trials,cases,ways]=await Promise.all(['incidents','experiments','candidates','memories/proposed'].map(p=>load(p)));
+  const on=alerts.filter(a=>!a.ended_at).length;$('state').textContent=on?on+(on===1?' alert is open':' alerts are open'):'No alert is open.';
+  $('alerts').replaceChildren(alerts.length?table(['What','Level','Began','Ended'],alerts.slice(0,30).map(a=>{const d=el('div',a.summary);if(a.action_taken)d.append(el('div','Done about it: '+a.action_taken,'soft'));return[d,el('span',a.severity,a.severity==='critical'?'bad':'warn'),when(a.started_at),a.ended_at?when(a.ended_at):'open']})):none('No alerts yet.'));
+  $('trials').replaceChildren(trials.length?table(['Agent','Kind','Began','Result',''],trials.map(x=>{const d=el('div',STATUS[x.status]+(x.reason?': '+x.reason:''));d.append(el('div',outcome(x),'soft'));const b=el('div','','fields');
+    if(x.status==='running'&&x.mode!=='shadow')b.append(act('Promote','go',()=>load(`experiments/${x.experiment_id}/finish`,{promote:true})),act('Stop','',()=>load(`experiments/${x.experiment_id}/finish`,{promote:false})));
+    return[x.agent,MODE[x.mode]+(x.percent?`, ${x.percent}%`:''),when(x.created_at),d,b]})):none('No trials yet.'));
+  const open=cases.filter(c=>c.status==='proposed');
+  $('cases').replaceChildren(open.length?table(['Example','How often','Where from',''],open.map(c=>{const b=el('div','','fields');b.append(act('Use as a test','go',async()=>{const r=await load('candidates/'+c.candidate_id,{accept:true});save(r.draft_case.case_id+'.json',new Blob([JSON.stringify(r.draft_case,null,1)],{type:'application/json'}))}),act('Dismiss','',()=>load('candidates/'+c.candidate_id,{accept:false})));
+    return[c.example||'deleted at the customer’s request',String(c.count),c.sources.join(', '),b]})):none('Nothing is waiting.'));
+  $('ways').replaceChildren(ways.length?table(['What','For','Proposed by',''],ways.map(w=>{const b=el('div','','fields');b.append(act('Approve','go',()=>load(`memories/${w.memory_id}/review`,{approve:true})),act('Reject','',()=>load(`memories/${w.memory_id}/review`,{approve:false})));return[w.content,w.scope_id,w.proposed_by,b]})):none('Nothing is waiting.'))}
+refresh().catch(e=>{$('state').textContent=e.message});
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import yaml
 ORG, MER = "org_demo", "mer_maria_bakery"
 USERS = [
     ("usr_admin", ["platform_admin"], []),
+    ("usr_ada", ["platform_admin"], []),  # a second administrator: some changes need two
     ("usr_maria", ["merchant_owner"], [MER]),
     ("usr_leo", ["merchant_staff"], [MER]),
     ("usr_rosa", ["reviewer:risk-review"], []),

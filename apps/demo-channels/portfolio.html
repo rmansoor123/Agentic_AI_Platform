@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portfolio</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Portfolio</h1>
+<p class="soft">What each agent in service returns, what it costs, and what to do about it.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<section><div class="fields"><label>Month<input id="month" type="month"></label><button id="csv">Download as spreadsheet</button><button id="md">Download as Markdown</button></div></section>
+<div id="agents"></div>
+<section><h2>Cost by team</h2><div id="teams"></div></section>
+</main>
+<script src="nav.js"></script>
+<script src="portal.js"></script>
+<script>
+const ADVICE={scale:['▲ Scale','good'],fix:['● Fix','warn'],retire:['■ Retire','bad'],wait:['○ Too early to say','soft']};
+const pct=v=>v===null?'not known':(v*100).toFixed(v<.1&&v>0?1:0)+'%',usd=(v,d=2)=>v===null?'not known':'$'+v.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+function card(a){const s=el('section'),[word,cls]=ADVICE[a.recommendation];
+  s.append(el('h2',`${a.agent} ${a.version}`),el('p',word,cls),el('p',a.why[0].toUpperCase()+a.why.slice(1)+'.'),
+    table(['Measure','This month','Target'],[
+      ['Value of solved cases',a.value_usd===null?'not set':usd(a.value_usd),''],
+      ['Cost, live conversations',usd(a.live_usd),a.budget_usd?`budget ${usd(a.budget_usd,0)}, ${pct(a.budget_used)} used`:''],
+      ['Cost, evals',usd(a.evals_usd),''],
+      ['Conversations',String(a.conversations),''],
+      ['Solved without a person',pct(a.containment_rate),''],
+      ['Rated helpful',a.ratings?`${pct(a.csat)} of ${a.ratings} ratings`:'no ratings',''],
+      ['Came back within 7 days',pct(a.repeat_contact_7d),''],
+      ['Cost of a solved case',usd(a.cost_per_resolved_case,4),''],
+      ['95% of first answers within',a.p95_s===null?'not known':a.p95_s+' s',a.latency_target_s?a.latency_target_s+' s':''],
+      ['Ended in an error',pct(a.error_rate),'']]));
+  if(a.value_basis)s.append(el('p',`Value per solved case: ${a.value_basis}. This is an estimate, not a measurement.`,'soft'));
+  s.append(el('p',`Team ${a.team}, owner ${a.owner}, risk ${a.risk_tier}`,'soft'));return s}
+async function show(){const m=$('month').value;$('state').textContent='Loading…';
+  try{const[rows,teams]=await Promise.all([load('portfolio?month='+m),load('showback?month='+m)]);
+    $('state').textContent=rows.length+' agents in service';$('agents').replaceChildren(...rows.map(card));
+    $('teams').replaceChildren(teams.length?table(['Team','Agent','Model calls','Live','Evals','Total'],teams.map(t=>[t.team,t.agent,t.model_calls.toLocaleString(),usd(t.live_usd,4),usd(t.evals_usd,4),usd(t.total_usd,4)]),[2,3,4,5]):el('p','No model calls this month.','soft'))}
+  catch(e){$('state').textContent=e.message}}
+const file=form=>async()=>{const m=$('month').value;try{save(`portfolio-${m}.${form}`,await(await api(`portfolio?month=${m}&format=${form}`)).blob())}catch(e){$('state').textContent=e.message}};
+$('csv').onclick=file('csv');$('md').onclick=file('md');$('month').value=new Date().toISOString().slice(0,7);$('month').onchange=()=>$('month').value&&show();show();
+</script>
+</body>
+</html>

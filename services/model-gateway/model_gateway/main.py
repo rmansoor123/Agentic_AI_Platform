@@ -31,11 +31,14 @@ from redis.exceptions import RedisError
 from telemetry.redaction import redact
 from telemetry.setup import span
 
+from model_gateway.reuse import confidence, generic, nearest
+
 log = logging.getLogger("model-gateway")
 db: TenantDB
 services: Services
 llm: httpx.AsyncClient
 redis: Redis
+CACHE_S, CACHE_ENTRIES = 3600, 200
 RATE_PER_MINUTE, DRY_RUNS_PER_MINUTE = 120, 3000
 
 
@@ -177,11 +180,11 @@ async def recall(key: str) -> dict[str, Any] | None:
     return json.loads(kept) if kept else None
 
 
-async def remember(key: str, out: dict[str, Any]) -> None:
+async def remember(key: str, out: dict[str, Any], seconds: int = 86_400) -> None:
     try:
-        await redis.set(key, json.dumps(out), ex=86_400)
+        await redis.set(key, json.dumps(out), ex=seconds)
     except RedisError:
-        log.warning("could not keep a dry-run answer")
+        log.warning("could not keep an answer")
 
 
 def price_of(r: httpx.Response, provider: str) -> float:
@@ -259,6 +262,58 @@ async def complete(
     return out, message
 
 
+async def serving(claims: Claims, version: dict[str, Any], capability: str, tier: str) -> list[Any]:
+    """The models that may answer, best first: the asked tier, then the agent's fallbacks."""
+    models, risk = version["definition"]["models"], version["definition"]["risk"]
+    async with db.tx(claims.org_id) as conn:
+        found: list[Any] = await conn.fetch(
+            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
+            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5) AND model_id <> ALL($6)"
+            " ORDER BY (tier=$1) DESC, priority",
+            tier,
+            capability,
+            models["residency"],
+            risk["data_classes"],
+            models.get("fallbacks", []),
+            version["disabled_models"],
+        )
+    return found
+
+
+async def first_answer(
+    candidates: list[Any],
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    claims: Claims,
+    version: dict[str, Any],
+    hints: Hints,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    for i, model in enumerate(candidates):
+        try:
+            return await complete(model, payload, messages, claims, version, hints, fallback=i > 0)
+        except PlatformError as exc:
+            log.warning("model %s failed: %s", model["model_id"], exc.detail)
+    raise PlatformError("UPSTREAM_ERROR", "every model in the fallback chain failed")
+
+
+async def vector_of(text: str, claims: Claims, version: dict[str, Any], hints: Hints) -> list[float] | None:
+    """None when it cannot be made: then the question simply goes to the model."""
+    model, started = env("EMBEDDING_MODEL"), time.monotonic()
+    if model in version["disabled_models"]:
+        return None
+    try:
+        r = (await llm.post("/v1/embeddings", json={"model": model, "input": [text]})).raise_for_status()
+    except httpx.HTTPError:
+        return None
+    out, team = r.json(), version["definition"]["metadata"]["owner_team"]
+    await record_cost(
+        claims, version["agent_id"], claims.actor or "", team, hints.run_id, hints.trace_id, model, out["usage"],
+        price_of(r, "openai"), started,
+    )  # fmt: skip
+    vector: list[float] = out["data"][0]["embedding"]
+    return vector
+
+
 @app.post("/v1/chat/completions")
 async def chat(
     body: ChatRequest, claims: Annotated[Claims, Depends(agent)], authorization: Annotated[str, Header()]
@@ -266,22 +321,14 @@ async def chat(
     token, hints = authorization.split(" ", 1)[1], body.metadata
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
     definition = version["definition"]
-    named = [f"{m['capability']}/{m['tier']}" for m in definition["models"].values() if isinstance(m, dict)]
+    steps = [m for m in definition["models"].values() if isinstance(m, dict)]
+    named = [f"{m['capability']}/{m['tier']}" for m in steps]
+    # Cache and cascade are read from the registered definition, never from the request.
+    step = next((m for m in steps if (m["capability"], m["tier"]) == (hints.capability, hints.tier)), {})
     if not await services.permitted(token, claims, "model_call", [f"{hints.capability}/{hints.tier}"], named):
         raise PlatformError("FORBIDDEN", "the agent definition does not allow this capability and tier")
-    models, profile = definition["models"], definition["risk"].get("guardrail_profile")
-    async with db.tx(claims.org_id) as conn:
-        candidates = await conn.fetch(
-            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
-            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5) AND model_id <> ALL($6)"
-            " ORDER BY (tier=$1) DESC, priority",
-            hints.tier,
-            hints.capability,
-            models["residency"],
-            definition["risk"]["data_classes"],
-            models.get("fallbacks", []),
-            version["disabled_models"],
-        )
+    _models, profile = definition["models"], definition["risk"].get("guardrail_profile")
+    candidates = await serving(claims, version, hints.capability, hints.tier)
     if hints.capability == "benchmark":  # the definition had to allow this capability to get here
         if not claims.dry_run:
             raise PlatformError("FORBIDDEN", "benchmarks run only as dry runs")
@@ -303,18 +350,34 @@ async def chat(
 
     messages = await asyncio.gather(*(clean(m) for m in body.messages))
     payload = body.model_dump(exclude={"metadata", "messages"}, exclude_none=True) | {"messages": messages}
-    for i, model in enumerate(candidates):
+    question = generic(messages, body.tools, body.temperature) if step.get("cache") == "generic" else None
+    shelf, vector, kept = "", None, []
+    if question:
+        same = json.dumps([payload | {"messages": [m for m in messages if m["role"] == "system"]}, hints.capability, hints.tier], sort_keys=True)  # fmt: skip
+        shelf = f"answers:{claims.org_id}:{version['agent_id']}:{hashlib.sha256(same.encode()).hexdigest()}"
+        kept = (await recall(shelf) or {}).get("entries", [])
+        found, how = next((e for e in kept if e["question"] == question), None), "exact"
+        if found is None and (vector := await vector_of(question, claims, version, hints)):
+            found, how = nearest(question, vector, kept), "semantic"
+        if found:
+            answer: dict[str, Any] = found["answer"] | {"cache": how}
+            return answer
+    out, message = await first_answer(candidates, payload, messages, claims, version, hints)
+    cascade = step.get("cascade")
+    if cascade and confidence(message) < cascade["below"]:
+        better = await serving(claims, version, hints.capability, cascade["to"])
         try:
-            out, message = await complete(model, payload, messages, claims, version, hints, fallback=i > 0)
-            break
-        except PlatformError as exc:
-            log.warning("model %s failed: %s", model["model_id"], exc.detail)
-    else:
-        raise PlatformError("UPSTREAM_ERROR", "every model in the fallback chain failed")
+            out, message = await first_answer(better, payload, messages, claims, version, hints)
+            out["escalated_to"] = cascade["to"]
+        except PlatformError:  # an unsure answer is still better than none
+            log.warning("no model of tier %s could take over", cascade["to"])
     if message.get("content"):
         message["content"] = await screen(
             "output", message["content"], claims, token, hints.trace_id, profile
         )
+    if question and vector:
+        entry = {"question": question, "vector": vector, "answer": out}
+        await remember(shelf, {"entries": [entry, *kept][:CACHE_ENTRIES]}, CACHE_S)
     return out
 
 
