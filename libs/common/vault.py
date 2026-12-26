@@ -1,4 +1,4 @@
-"""Customer text at rest, encrypted with one data key per merchant (TRUST-F23, MEM-F09).
+"""Customer text at rest, encrypted with one data key per customer (TRUST-F23, MEM-F09).
 
 Data keys are stored encrypted with TENANT_KEK. Destroying one makes everything sealed with it unreadable, backups
 included, as long as the backup of the key table expires too. Keys are never cached, so that takes effect at once.
@@ -40,6 +40,9 @@ async def seal(conn: Any, org_id: str, subtenant_id: str | None, text: str) -> s
     scope = subtenant_id or ""
     row = await conn.fetchrow(find, org_id, scope)
     if row is None:
+        whole = await conn.fetchrow(find, org_id, "")
+        if whole and whole["wrapped"] is None:
+            raise PlatformError("FORBIDDEN", "this organization's data has been deleted")
         key_id = new_id("key")
         await conn.execute(
             "INSERT INTO tenant_keys (org_id, key_id, subtenant_id, wrapped) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
@@ -50,7 +53,7 @@ async def seal(conn: Any, org_id: str, subtenant_id: str | None, text: str) -> s
         )
         row = await conn.fetchrow(find, org_id, scope)
     if row["wrapped"] is None:
-        raise PlatformError("FORBIDDEN", "this merchant's data has been deleted")
+        raise PlatformError("FORBIDDEN", "this customer's data has been deleted")
     key = _decrypt(_kek(), row["wrapped"], row["key_id"])
     return f"{PREFIX}{row['key_id']}:{_encrypt(key, text.encode(), row['key_id'])}"
 

@@ -236,7 +236,8 @@ class AgentContext:
 
     async def guard_output(self, text: str, sources: list[Any] | None = None) -> str:
         """sources: everything the answer may take facts from. When given, unsupported facts are replaced."""
-        context: dict[str, Any] = {"risk_tier": self.definition.get("risk", {}).get("tier")}
+        risk = self.definition.get("risk", {})
+        context: dict[str, Any] = {"risk_tier": risk.get("tier"), "profile": risk.get("guardrail_profile")}
         if sources is not None:
             context["sources"] = [
                 json.dumps(s) for s in [*sources, self.envelope.content.text, *self.recalled]

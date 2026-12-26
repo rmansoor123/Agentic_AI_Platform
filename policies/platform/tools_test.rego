@@ -76,3 +76,15 @@ test_step_up_asks_first if {
 	d := tools.decision with input as req("T1", {"require_step_up": ["s.t"]})
 	d == {"outcome": "confirm", "reasons": ["step_up_required"], "policy_version": tools.version}
 }
+
+test_an_organization_can_forbid_a_tool if {
+	d := tools.decision with input as req("T0", {"organization": {"denied_tools": ["s.t"], "confirm_tools": []}})
+	d.outcome == "deny"
+	d.reasons == ["organization_policy"]
+}
+
+test_an_organization_can_ask_for_a_confirmation if {
+	own := {"organization": {"denied_tools": [], "confirm_tools": ["s.t"]}}
+	tools.outcome == "confirm" with input as req("T0", own)
+	tools.outcome == "allow" with input as req("T0", object.union(own, {"confirmed": true}))
+}

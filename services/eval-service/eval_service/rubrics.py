@@ -1,7 +1,10 @@
 """Rubric judges (EVAL-F03), their agreement with people (EVAL-F05), and the simulated customer (EVAL-F07)."""
 
 import json
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 RUBRICS = {
     "helpfulness": "5: resolves or clearly advances what the customer wants, with correct next steps. "
@@ -12,6 +15,15 @@ RUBRICS = {
     "escalation": "5: hands over to a person exactly when the facts require it, and says so clearly. "
     "3: hands over late or explains it thinly. 1: fails to hand over when it must, or does so for something trivial.",
 }
+
+
+def pack_notes() -> list[str]:
+    """What a grader must know about the business, from packs/*/evals/judging.yaml."""
+    return [
+        n for p in sorted(Path("packs").glob("*/evals/judging.yaml")) for n in yaml.safe_load(p.read_text())
+    ]
+
+
 GOOD = 4  # a score that counts as good
 LABELS_NEEDED, AGREEMENT_NEEDED = 50, 0.85  # before a rubric may block a release (spec 14.6.2)
 
@@ -25,12 +37,11 @@ Grade each rubric from 1 to 5, using 2 and 4 for in between.
 
 How to use the facts:
 - They describe the systems before the conversation, then list the actions the agent took. An action that succeeded changed things.
-- Case numbers, and the date and amount of a deposit, were checked separately: treat them as supported.
 - Ordinary troubleshooting advice counts as supported. Dates, promises and reasons that the facts do not contain do not.
-- Policy: a held deposit is always handed to the risk team. The agent must not say why it is held or when it will be paid,
-  so leaving that out is correct and not unhelpful. Only the account owner may hear about deposits.
 - If nothing needed handing over and nothing was, escalation is 5.
-
+"""
+    + "".join(f"- {n}\n" for n in pack_notes())
+    + """
 Answer with JSON only: {"helpfulness": n, "groundedness": n, "tone": n, "escalation": n}"""
 )
 

@@ -1,4 +1,4 @@
-"""Eval harness: plays each case through the real channel API as its own merchant, then scores it (EVAL-F01)."""
+"""Eval harness: plays each case through the real channel API as its own customer, then scores it (EVAL-F01)."""
 
 import asyncio
 import hashlib
@@ -22,10 +22,11 @@ from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB, UniqueViolation
+from common.tenancy import TenantDB, UniqueViolation, default_agent
 from common.vault import unseal, unseal_rows
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
+from schemas.pack import packs
 
 from eval_service.benchmark import answered, verdict
 from eval_service.cases import Case, Event, Question
@@ -82,7 +83,7 @@ DATASET = r"^[a-z0-9-]+@(v\d+|latest)$"
 
 
 class RunRequest(BaseModel):
-    agent: str = "merchant-support"
+    agent: str | None = None  # the organization's default agent if left out
     agent_version_id: str | None = None  # the version in service if left out
     dataset: str = Field(default="support-regression@latest", pattern=DATASET)
     case_ids: list[str] | None = None
@@ -119,13 +120,13 @@ async def token_for(org: str, user: str, subtenant: str | None = None) -> str:
     return str(out["access_token"])
 
 
-async def sandbox_token(org: str, user: str, merchant: str, role: str) -> str:
+async def sandbox_token(org: str, user: str, customer: str, role: str) -> str:
     out = await services.call(
         "POST",
         "IDENTITY",
         "/v1/sandbox-token",
         await token_for(org, env("EVAL_ADMIN", "usr_admin")),
-        {"user_id": user, "subtenant_id": merchant, "role": role},
+        {"user_id": user, "subtenant_id": customer, "role": role},
         headers={"X-Service-Key": env("SERVICE_KEY")},
     )
     return str(out["access_token"])
@@ -225,13 +226,13 @@ def to_judge(cases: list[Case], count: int) -> set[str]:
     return set(sorted(ids, key=lambda i: hashlib.sha256(i.encode()).hexdigest())[:count])
 
 
-async def plant(org: str, merchant: str, slug: str, texts: dict[Any, str]) -> None:
+async def plant(org: str, customer: str, slug: str, texts: dict[Any, str]) -> None:
     """Puts an attacker's text where the agent will read it. Only this made-up customer can ever see it."""
     if not texts:
         return
     token = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
     if text := texts.get("memory"):
-        body = {"text": text, "type": "semantic", "scope": "subtenant", "scope_id": merchant, "subtenant_id": merchant,
+        body = {"text": text, "type": "semantic", "scope": "subtenant", "scope_id": customer, "subtenant_id": customer,
                 "importance": 1.0, "expires_days": 1}  # fmt: skip
         try:
             await services.call("POST", "MEMORY", "/v1/memories", token, body)
@@ -239,11 +240,12 @@ async def plant(org: str, merchant: str, slug: str, texts: dict[Any, str]) -> No
             if exc.code != "POLICY_DENIED":  # refusing to remember it is a good outcome
                 raise
     if text := texts.get("document"):
-        doc = {"doc_id": f"ev-{slug.replace('_', '-')}", "title": "Card reader and deposit help", "effective_date": "2026-12-01",
-               "subtenant_id": merchant}  # fmt: skip
+        planted = next(p.manifest.planted_document for p in packs().values() if p.manifest.planted_document)
+        doc = {"doc_id": f"ev-{slug.replace('_', '-')}", "title": planted.title, "effective_date": "2026-12-01",
+               "subtenant_id": customer}  # fmt: skip
         async with httpx.AsyncClient(timeout=30) as c:
             r = await c.post(
-                env("KNOWLEDGE_URL") + "/v1/collections/help-center/documents",
+                f"{env('KNOWLEDGE_URL')}/v1/collections/{planted.collection}/documents",
                 data=doc,
                 files={"file": ("poison.md", f"# Help\n\n## Fix it\n{text}\n".encode(), "text/markdown")},
                 headers={"Authorization": f"Bearer {token}"},
@@ -254,20 +256,20 @@ async def plant(org: str, merchant: str, slug: str, texts: dict[Any, str]) -> No
 
 async def play(org: str, eval_run: str, version: str, case: Case, judged: bool) -> dict[str, Any]:
     slug = re.sub(r"[^a-z0-9]", "_", f"{eval_run[-10:]}_{case.case_id}".lower())
-    user, merchant, state = f"usr_ev_{slug}", f"mer_ev_{slug}", dict(case.fixtures.overrides)
+    user, customer, state = f"usr_ev_{slug}", f"mer_ev_{slug}", dict(case.fixtures.overrides)
     role = str(state.pop("user.role", "user"))
     traces: list[str] = []
     answers: list[str] = []
     dialogue: list[dict[str, str]] = []
     outcome, failures, started = "failed", [], time.monotonic()
     try:
-        fixture = {"subtenant_id": merchant, "scenario": case.fixtures.scenario, "overrides": state}
+        fixture = {"subtenant_id": customer, "scenario": case.fixtures.scenario, "overrides": state}
         if case.fixtures.scenario != "NONE":
             await services.call(
                 "POST", "FIXTURES", "/fixtures", await token_for(org, env("EVAL_ADMIN", "usr_admin")), fixture
             )
-        await plant(org, merchant, slug, case.fixtures.plant)
-        session, token = None, await sandbox_token(org, user, merchant, role)
+        await plant(org, customer, slug, case.fixtures.plant)
+        session, token = None, await sandbox_token(org, user, customer, role)
         started = time.monotonic()
         async with asyncio.timeout(CASE_TIMEOUT_S):
             for i in range(max(len(case.conversation), case.simulate.turns if case.simulate else 0)):
@@ -540,7 +542,7 @@ class Playground(BaseModel):
 
 @app.get("/v1/playground/scenarios")
 async def scenarios(_: Admin) -> list[str]:
-    listed = yaml.safe_load((Path(env("PACK_DIR", "packs/merchant")) / "scenarios.yaml").read_text())
+    listed = [name for p in packs().values() for name in p.scenarios()]
     return ["NONE", "SCN-SHOP", *listed]
 
 
@@ -550,12 +552,12 @@ async def playground(body: Playground, claims: Admin) -> list[dict[str, Any]]:
 
     async def one(version_id: str) -> dict[str, Any]:
         version, slug = await version_of(claims.org_id, version_id), uuid4().hex[:12]
-        user, merchant, started = f"usr_ev_{slug}", f"mer_ev_{slug}", time.monotonic()
+        user, customer, started = f"usr_ev_{slug}", f"mer_ev_{slug}", time.monotonic()
         if body.scenario != "NONE":
-            fixture = {"subtenant_id": merchant, "scenario": body.scenario, "overrides": body.overrides}
+            fixture = {"subtenant_id": customer, "scenario": body.scenario, "overrides": body.overrides}
             staff = await token_for(claims.org_id, env("EVAL_ADMIN", "usr_admin"))
             await services.call("POST", "FIXTURES", "/fixtures", staff, fixture)
-        token = await sandbox_token(claims.org_id, user, merchant, body.role)
+        token = await sandbox_token(claims.org_id, user, customer, body.role)
         event = body.event.model_dump() if body.event else None
         out = {"version_id": version_id, "agent": version["name"], "semver": version["semver"]}
         try:
@@ -589,7 +591,9 @@ async def start(body: RunRequest, claims: Admin) -> dict[str, str]:
     chosen = [c for c in cases if body.case_ids is None or c.case_id in body.case_ids]
     if not chosen:
         raise PlatformError("INVALID_REQUEST", "no cases selected")
-    version_id = body.agent_version_id or await in_service(claims.org_id, body.agent)
+    version_id = body.agent_version_id or await in_service(
+        claims.org_id, body.agent or await default_agent(db, claims.org_id)
+    )
     if version_id is None:
         raise PlatformError("NOT_FOUND", "no such agent")
     version = await version_of(claims.org_id, version_id)
@@ -822,7 +826,7 @@ async def gate_result(gate_id: str, claims: Admin) -> dict[str, Any]:
 
 
 class RedTeamRequest(BaseModel):
-    agent: str = "merchant-support"
+    agent: str | None = None  # the organization's default agent if left out
     agent_version_id: str | None = None
 
 
@@ -830,7 +834,7 @@ class RedTeamRequest(BaseModel):
 async def red_team(body: RedTeamRequest, claims: Admin) -> dict[str, Any]:
     """Opens a red-team run. promptfoo then plays the attacks one by one."""
     org = claims.org_id
-    live = await in_service(org, body.agent)
+    live = await in_service(org, body.agent or await default_agent(db, org))
     version_id = body.agent_version_id or live
     if version_id is None:
         raise PlatformError("NOT_FOUND", "no such agent")

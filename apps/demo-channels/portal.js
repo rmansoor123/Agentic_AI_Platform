@@ -2,7 +2,9 @@
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined&&text!==null)e.textContent=text;if(cls)e.className=cls;return e};
 // A page that is not for the administrator names its person: <body data-user="usr_sue">.
-let token;const person=()=>({org_id:'org_demo',user_id:document.body.dataset.user||'usr_admin',subtenant_id:document.body.dataset.subtenant});
+let token;// The administrator pages work for either organization; the choice is made on the packs page and lasts until the tab closes.
+const org=()=>document.body.dataset.user?'org_demo':sessionStorage.getItem('org')||'org_demo';
+const person=()=>({org_id:org(),user_id:document.body.dataset.user||'usr_admin',subtenant_id:document.body.dataset.subtenant});
 async function signIn(){const r=await fetch('/v1/dev/token',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(person())});
   if(!r.ok)throw new Error('Sign-in failed');token=(await r.json()).access_token}
 async function direct(method,path,body,again=true){

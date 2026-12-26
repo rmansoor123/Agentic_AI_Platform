@@ -104,7 +104,7 @@ async def create(
             claims.subtenant_id,
         )
     if row is None:
-        raise PlatformError("FORBIDDEN", "this subject belongs to another merchant")
+        raise PlatformError("FORBIDDEN", "this subject belongs to another customer")
     return dict(row)
 
 

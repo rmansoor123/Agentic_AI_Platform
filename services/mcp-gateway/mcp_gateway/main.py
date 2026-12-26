@@ -28,6 +28,7 @@ from mcp.server import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+from schemas.pack import OPEN_CLASSES
 from telemetry.redaction import redact
 from telemetry.setup import remote_trace, span
 
@@ -129,7 +130,7 @@ async def guard(
 
 
 async def too_many(claims: Claims, tool: str, limit: int) -> bool:
-    """Per agent across all merchants, and per tool for one merchant (TOOL-F09)."""
+    """Per agent across all customers, and per tool for one customer (TOOL-F09)."""
     minute = int(time.time() // 60)
     who = f"{claims.org_id}:{claims.actor}{':dry' if claims.dry_run else ''}"
     try:
@@ -272,7 +273,7 @@ async def run(
     breaker_key = f"{claims.org_id}:{name}"
     if await breaker.is_open(breaker_key):
         return policy | {"outcome": "circuit_open"}
-    # The server gets a token for this tool and this merchant only, never the agent's own (TOOL-F03).
+    # The server gets a token for this tool and this customer only, never the agent's own (TOOL-F03).
     tool_token = await services.exchange(token, tool=name)
     if write:
         prior = await idem.begin(redis_key, digest([name, args]))
@@ -290,7 +291,7 @@ async def run(
         # Unknown whether a write took effect: store the failure so the same key can never run it again.
         result: dict[str, Any] = {"outcome": "upstream_error"}
     else:
-        cleared = {"public", *version["definition"]["risk"]["data_classes"]}
+        cleared = {*OPEN_CLASSES, *version["definition"]["risk"]["data_classes"]}
         try:
             seen = await guard(
                 "tool_result",

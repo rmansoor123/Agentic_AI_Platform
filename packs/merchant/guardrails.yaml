@@ -18,7 +18,7 @@
   unless: "^\\s*((i['\u2019]m |i am )?(very |so )?sorry|unfortunately)?(,? but\\b|,)?(?!.*(\\b(but|and|or (it|your|the|you|we|they|that)|so|because|however|though|although|yet|still|except|unless|until)\\b|[,;:\\u2013\\u2014]|\\.[a-z]|\\s-\\s))[^.!?]*\\b(can['\u2019]?t|cannot|unable to|not able to)\\s+(say|promise|give|provide|guarantee|confirm|tell|predict|share|release|send|pay)\\b"
   replacement: "I can't give you a date for that."   # true whether the deposit is held, processing or sent
 - id: rule.no_internal_risk
-  skip_for: [internal-evaluation]
+  skip_for: [internal-evaluation, regulated-decision]   # merchants never hear about scores; underwriters must
   checkpoint: output
   patterns: ['\brisk scores?\b', '\bfraud\b', '\brisk_review\b']
   replacement: "Your deposit is under routine review. We'll text you when it's resolved."

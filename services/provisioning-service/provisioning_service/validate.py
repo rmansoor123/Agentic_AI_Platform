@@ -45,9 +45,11 @@ def references(d: dict[str, Any], catalog: Catalog) -> list[Problem]:
     for path, ref in named:
         if ref not in catalog.datasets | latest:
             say(path, f"there is no dataset {ref}")
-    region = d["models"]["residency"]
+    region, groups = d["models"]["residency"], set(d["models"].get("fallbacks", []))
     for step, wanted in d["models"].items():
-        if not isinstance(wanted, dict):
+        if (
+            not isinstance(wanted, dict) or wanted["capability"] == "benchmark"
+        ):  # that one names its model itself
             continue
         tiers = {"tier": wanted["tier"]}
         if wanted.get("cascade"):
@@ -55,7 +57,7 @@ def references(d: dict[str, Any], catalog: Catalog) -> list[Problem]:
         for part, tier in tiers.items():
             if not any(
                 m["status"] == "active"
-                and m["tier"] == tier
+                and (m["tier"] == tier or set(m["fallback_groups"]) & groups)
                 and wanted["capability"] in m["capabilities"]
                 and region in m["residency"]
                 and set(d["risk"]["data_classes"]) <= set(m["allowed_uses"])

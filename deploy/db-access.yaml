@@ -1,7 +1,7 @@
 # Which service may do what in the database (XC-SEC-03). scripts/migrate.py applies this file on every start and takes
 # away everything else. A pack lists its own tables in packs/<name>/db-access.yaml.
 # S select, I insert, U update, D delete. Row-level security applies to every login on top of this.
-identity: {users: S, agents: S, agent_versions: S, agent_identities: SIU, tool_grants: S, runs: S, tenant_keys: SU, audit_events: I}
+identity: {users: S, agents: S, agent_versions: S, agent_identities: SIU, tool_grants: S, runs: S, tenant_keys: SIU, audit_events: I}
 registry:
   organizations: S
   agents: SIU
@@ -16,8 +16,8 @@ registry:
   model_catalog: S
   scorecards: SI
   audit_events: I
-policy: {policy_decisions: SI}
-provisioning: {provisioning_runs: SIU, agent_intakes: SIU, users: S, all_orgs(): X}
+policy: {policy_decisions: SI, organizations: S}
+provisioning: {provisioning_runs: SIU, agent_intakes: SIU, pack_installs: SIU, organizations: SU, users: S, audit_events: I, all_orgs(): X}
 approval: {approval_requests: SIU}
 audit:
   audit_log: S
@@ -38,11 +38,12 @@ audit:
   context_snapshots: S
   tenant_keys: S
 guardrail: {guardrail_events: I}
-model: {cost_records: SI, model_catalog: SIU, audit_events: I}
+model: {organizations: S, subtenants: S, cost_records: SI, model_catalog: SIU, audit_events: I}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}
 runtime: {runs: SIU, messages: SI, sessions: S, tenant_keys: SI, checkpoints.*: SIUD, stale_runs(): X}
-channel: {scheduled_agents(): X, handoffs: SIU, tool_call_records: S, agents: S, agent_versions: S, sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
+channel: {organizations: S, scheduled_agents(): X, handoffs: SIU, tool_call_records: S, agents: S, agent_versions: S, sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
 eval:
+  organizations: S
   eval_datasets: SI
   eval_runs: SIU
   eval_results: SI

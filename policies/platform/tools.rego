@@ -5,7 +5,7 @@ import rego.v1
 # Strictest outcome wins: deny, approve, confirm, allow. Anything not matched is denied.
 default outcome := "deny"
 
-version := "platform@0.2.0"
+version := "platform@0.3.0"
 
 decision := {"outcome": outcome, "reasons": sort(reasons), "policy_version": version}
 
@@ -39,6 +39,14 @@ else := {"granted"}
 deny_reasons contains "not_granted" if not granted
 
 granted if input.action.tool in input.context.grants
+
+# An organization can be stricter than the platform and its packs, never looser (XC-TEN-03).
+deny_reasons contains "organization_policy" if input.action.tool in input.context.organization.denied_tools
+
+confirm_reasons contains "organization_requires_confirmation" if {
+	input.action.tool in input.context.organization.confirm_tools
+	not confirmed
+}
 
 deny_reasons contains "unknown_tier" if not known_tier
 

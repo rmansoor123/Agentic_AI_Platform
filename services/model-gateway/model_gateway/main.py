@@ -24,7 +24,7 @@ from common.embedding import MODEL, embedder
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB, UniqueViolation
+from common.tenancy import TenantDB, UniqueViolation, settings_of
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
@@ -130,6 +130,12 @@ async def enforce_limits(claims: Claims, agent_id: str, definition: dict[str, An
             run_id,
             claims.dry_run,
         )
+        most_org = (await settings_of(conn, claims.org_id)).get("monthly_budget_usd")
+        spent_org = most_org is not None and await conn.fetchval(
+            "SELECT coalesce(sum(cost_usd), 0) FROM cost_records WHERE NOT dry_run AND created_at >= date_trunc('month', now())"
+        )
+    if most_org is not None and not claims.dry_run and float(spent_org) >= most_org:
+        raise PlatformError("BUDGET_EXCEEDED", "this organization has used its monthly budget")
     if float(task) >= definition["models"]["budget_per_task_usd"]:
         raise PlatformError("BUDGET_EXCEEDED", "this task has used its budget")
     if float(month) >= definition["budgets"]["monthly_usd"]:
@@ -292,13 +298,18 @@ async def complete(
     return out, message
 
 
+# The model runs where the organization and the customer must stay.
+HERE = "residency @> (ARRAY(SELECT region FROM organizations) || ARRAY(SELECT region FROM subtenants WHERE subtenant_id={}))"
+
+
 async def serving(claims: Claims, version: dict[str, Any], capability: str, tier: str) -> list[Any]:
-    """The models that may answer, best first: the asked tier, then the agent's fallbacks."""
+    """The models that may answer, best first: the asked tier, then the agent's fallbacks. Each must be in the region of
+    the agent, of the organization and of the customer (GW-F05, XC-TEN-05)."""
     models, risk = version["definition"]["models"], version["definition"]["risk"]
     async with db.tx(claims.org_id) as conn:
         found: list[Any] = await conn.fetch(
-            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
-            " AND $3 = ANY(residency) AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5) AND model_id <> ALL($6)"
+            "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"  # noqa: S608
+            f" AND $3 = ANY(residency) AND {HERE.format('$7')} AND allowed_uses @> $4 AND (tier=$1 OR fallback_groups && $5) AND model_id <> ALL($6)"
             " ORDER BY (tier=$1) DESC, priority",
             tier,
             capability,
@@ -306,6 +317,7 @@ async def serving(claims: Claims, version: dict[str, Any], capability: str, tier
             risk["data_classes"],
             models.get("fallbacks", []),
             version["disabled_models"],
+            claims.subtenant_id,
         )
     return found
 
@@ -359,8 +371,8 @@ async def chat(
         if not claims.dry_run:
             raise PlatformError("FORBIDDEN", "benchmarks run only as dry runs")
         async with db.tx(claims.org_id) as conn:
-            sql = "SELECT model_id, provider FROM model_catalog WHERE model_id=$1 AND status IN ('candidate','active')"
-            candidates = await conn.fetch(sql, hints.model_id)
+            sql = f"SELECT model_id, provider FROM model_catalog WHERE model_id=$1 AND status IN ('candidate','active') AND {HERE.format('$2')}"  # noqa: S608
+            candidates = await conn.fetch(sql, hints.model_id, claims.subtenant_id)
     if not candidates:
         raise PlatformError(
             "UNAVAILABLE", "no active model fits this capability, tier, residency and data class"
@@ -448,7 +460,7 @@ async def embeddings(
 async def catalog(claims: Annotated[Claims, Depends(require_claims)]) -> list[dict[str, Any]]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
-            "SELECT model_id, provider, tier, capabilities, residency, allowed_uses, status, provider_version FROM model_catalog ORDER BY tier, priority"
+            "SELECT model_id, provider, tier, capabilities, residency, allowed_uses, status, provider_version, fallback_groups FROM model_catalog ORDER BY tier, priority"
         )
     return [dict(r) for r in rows]
 

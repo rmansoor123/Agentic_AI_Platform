@@ -20,7 +20,8 @@ from common.ids import new_id
 from common.service import create_app
 from common.tenancy import ForeignKeyViolation, TenantDB, UniqueViolation
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
+from schemas.pack import data_classes
 
 from registry_service import reviews
 
@@ -79,9 +80,14 @@ class Metadata(BaseModel):
     cost_center: str = Field(min_length=1)
 
 
-DataClass = Literal[
-    "public", "merchant_confidential", "prospect_confidential", "restricted_pii", "internal", "restricted"
-]
+def known_class(name: str) -> str:
+    """The platform's own classes and those that an installed pack explains (TRUST-F20)."""
+    if name not in data_classes():
+        raise ValueError(f"unknown data class {name}")
+    return name
+
+
+DataClass = Annotated[str, AfterValidator(known_class)]
 
 
 class ToolIn(BaseModel):

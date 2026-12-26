@@ -4,6 +4,7 @@ Services never get a raw pool. A connection is only available for a named org, a
 row-level security enforces it again: with no org set, the policy itself errors.
 """
 
+import json
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -58,12 +59,28 @@ class TenantDB:
         return [dict(r) for r in await self._pool.fetch("SELECT * FROM scheduled_agents()")]
 
     async def purge_expired(self) -> int:
-        """Deletes memories past their date or whose merchant's key is gone. Spans tenants; returns only a count."""
+        """Deletes memories past their date or whose customer's key is gone. Spans tenants; returns only a count."""
         return int(await self._pool.fetchval("SELECT purge_expired()"))
 
 
+async def settings_of(conn: Any, org_id: str) -> dict[str, Any]:
+    """What an organization chose for itself: default_agent, monthly_budget_usd, denied_tools, confirm_tools."""
+    out: dict[str, Any] = json.loads(
+        await conn.fetchval("SELECT settings FROM organizations WHERE org_id=$1", org_id) or "{}"
+    )
+    return out
+
+
+async def default_agent(db: TenantDB, org_id: str) -> str:
+    async with db.tx(org_id) as conn:
+        name = (await settings_of(conn, org_id)).get("default_agent")
+    if not name:
+        raise PlatformError("INVALID_REQUEST", "name an agent: this organization has no default agent")
+    return str(name)
+
+
 async def owned_session(conn: Any, session_id: str, user_id: str, subtenant_id: str | None) -> dict[str, Any]:
-    """A session belongs to one person at one merchant. Row-level security separates organizations, not merchants."""
+    """A session belongs to one person at one customer. Row-level security separates organizations, not customers."""
     row = await conn.fetchrow(
         "SELECT * FROM sessions WHERE session_id=$1 AND user_id=$2 AND subtenant_id IS NOT DISTINCT FROM $3",
         session_id,

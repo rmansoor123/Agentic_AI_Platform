@@ -3,6 +3,9 @@ topics:
   device: '\b(readers?|terminals?|firmware|battery|bluetooth|registers?|printers?|dev_\w+)\b'
   deposit: '\b(deposits?|payouts?|settlements?|funds?|bank|money)\b'
   risk: '\b(risk|fraud|held|hold|under review|routine review)\b'
+# Past answers are kept as one note per topic. A sentence that touches topics of two notes is kept in none.
+notes: {device: [device], deposit: [deposit, risk]}
+passing: [device details, deposit status]   # true today, wrong next week: never remembered as a lasting fact
 private_topics: [deposit, risk]   # remembered for the person who asked, never for the whole shop
 tool_topics: {merchant-devices: device, merchant-payments: deposit}
 isolation: {no_device_data: [device], no_deposit_data: [deposit], no_risk_data: [risk]}

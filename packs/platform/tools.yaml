@@ -11,3 +11,9 @@
   properties: {url: {type: string, maxLength: 300, pattern: "^https?://"}}
   output_fields: [pages]
   field_classes: {pages: public, url: public, title: public, text: public, evidence: public}
+- name: knowledge.search_knowledge
+  risk_tier: T0
+  description: "Search help articles and runbooks. Use specific words, such as an error code or symptom"
+  properties: {query: {type: string, minLength: 3, maxLength: 300}}
+  output_fields: [results]
+  field_classes: {results: by_collection, chunk_id: public, text: by_collection, score: public, citation: public, title: public, section: public, uri: public, last_updated: public}

@@ -5,12 +5,13 @@ import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from common.audit import note
 from common.auth import DEFAULT_TTL_S, TOOL_TTL_S, Claims, require_claims, sign, tool_scope
 from common.config import env
 from common.errors import PlatformError
+from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
@@ -170,11 +171,11 @@ class DestroyKey(BaseModel):
 
 @app.post("/v1/tenant-keys:destroy")
 async def destroy_key(body: DestroyKey, claims: Caller) -> dict[str, str]:
-    """For a merchant who leaves. Their stored text becomes unreadable at once, and nothing can undo it (MEM-F09)."""
+    """For a customer who leaves. Their stored text becomes unreadable at once, and nothing can undo it (MEM-F09)."""
     if "platform_admin" not in claims.roles or claims.actor:
         raise PlatformError("FORBIDDEN", "platform_admin role required")
     if not claims.recently_verified():
-        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to delete a merchant's data")
+        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to delete a customer's data")
     async with db.tx(claims.org_id) as conn:
         key_id = await conn.fetchval(
             "UPDATE tenant_keys SET wrapped=NULL, destroyed_at=now(), destroyed_by=$2, updated_at=now()"
@@ -183,9 +184,39 @@ async def destroy_key(body: DestroyKey, claims: Caller) -> dict[str, str]:
             claims.sub,
         )
         if key_id is None:
-            raise PlatformError("NOT_FOUND", "this merchant has no key to destroy")
+            raise PlatformError("NOT_FOUND", "this customer has no key to destroy")
         await note(conn, claims, "tenant_key.destroyed", body.model_dump() | {"key_id": key_id})
     return {"key_id": key_id, "status": "destroyed"}
+
+
+class CloseOrganization(BaseModel):
+    org_id: str  # typed again by the person, so that nobody closes the wrong one
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/v1/organization-keys:destroy")
+async def destroy_all_keys(body: CloseOrganization, claims: Caller) -> dict[str, Any]:
+    """For an organization that leaves: every key it has, at once, and it can never get a new one (XC-TEN-04)."""
+    if "platform_admin" not in claims.roles or claims.actor or body.org_id != claims.org_id:
+        raise PlatformError("FORBIDDEN", "only an administrator of this organization can do that")
+    if not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to delete all data")
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetch(
+            "INSERT INTO tenant_keys (org_id, key_id, subtenant_id, wrapped, destroyed_at, destroyed_by) VALUES ($1,$2,'',NULL,now(),$3)"
+            " ON CONFLICT (org_id, subtenant_id) DO UPDATE SET wrapped=NULL, destroyed_at=now(), destroyed_by=$3, updated_at=now()"
+            " RETURNING key_id",
+            claims.org_id,
+            new_id("key"),
+            claims.sub,
+        )
+        done += await conn.fetch(
+            "UPDATE tenant_keys SET wrapped=NULL, destroyed_at=now(), destroyed_by=$1, updated_at=now()"
+            " WHERE destroyed_at IS NULL RETURNING key_id",
+            claims.sub,
+        )
+        await note(conn, claims, "organization_keys.destroyed", {"reason": body.reason, "keys": len(done)})
+    return {"org_id": claims.org_id, "keys": len(done), "status": "destroyed"}
 
 
 class ExchangeRequest(BaseModel):
@@ -200,7 +231,7 @@ async def exchange(
 ) -> TokenResponse:
     """Narrow a token, never widen it: a person's token to an agent acting for them, or an agent's to one tool.
 
-    The person, organization and merchant are always copied from the incoming token (TRUST-F02).
+    The person, organization and customer are always copied from the incoming token (TRUST-F02).
     """
     if body.task_for is not None:
         return await hand_over(body.task_for, claims, x_service_key)
@@ -278,7 +309,7 @@ class TriggerToken(TokenResponse):
 @app.post("/v1/trigger-token")
 async def trigger_token(body: TriggerRequest, x_service_key: Annotated[str, Header()]) -> TriggerToken:
     """Nobody is signed in when an event starts an agent. The agent in service gets a token only if its own reviewed
-    definition names this event or a schedule, and only for a person and merchant that belong together."""
+    definition names this event or a schedule, and only for a person and customer that belong together."""
     allow_service(x_service_key, "trigger")
     async with db.tx(body.org_id) as conn:
         v = await conn.fetchrow(
@@ -323,7 +354,7 @@ class RenewRequest(BaseModel):
 
 @app.post("/v1/token:renew")
 async def renew(body: RenewRequest, x_service_key: Annotated[str, Header()]) -> TokenResponse:
-    """A fresh token for an unfinished run, or one finished within a day (to learn from it), for the same user, merchant and agent only (ADR-0014)."""
+    """A fresh token for an unfinished run, or one finished within a day (to learn from it), for the same user, customer and agent only (ADR-0014)."""
     allow_service(x_service_key, f"renew:{body.purpose}")
     async with db.tx(body.org_id) as conn:
         row = await conn.fetchrow(

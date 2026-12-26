@@ -67,7 +67,7 @@ def episodes(answer: str, day: str, words: Vocabulary) -> dict[str, str]:
     notes: dict[str, list[str]] = {}
     for s in sentences(answer):
         found = words.topics(s)
-        key = "device" if found == {"device"} else "deposit" if found and "device" not in found else None
+        key = next((k for k, covers in words.notes.items() if found and found <= covers), None)
         if key:
             notes.setdefault(key, []).append(s)
     return {topic: f"On {day} support replied: {' '.join(said)}"[:600] for topic, said in notes.items()}

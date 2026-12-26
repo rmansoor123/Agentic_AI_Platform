@@ -1,0 +1,11 @@
+# What every organization needs, whatever its industry: the tools for code and web pages, and the agents that grade others.
+name: platform
+version: 1.0.0
+title: Platform basics
+about: Knowledge search, sandboxed code and web pages, and the agents that test other agents.
+owner_team: platform
+cost_center: MP-10
+servers:
+  knowledge: {url: "http://knowledge:8000/mcp", image: "agent-platform:dev"}
+  sandbox: {url: "http://sandbox-tools:8000/sandbox/mcp", image: "agent-platform:dev"}
+agents: {eval-judge: judge, eval-customer: simulated customer, eval-benchmark: benchmark}

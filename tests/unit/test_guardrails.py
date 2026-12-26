@@ -223,7 +223,7 @@ def test_every_field_in_the_pack_has_a_data_class():
             re.findall(r"(?:^|,)\s*(\w+) (?:text|int|numeric|date|boolean|timestamptz|jsonb)\b", body)
         ) | set(added)
         assert columns - housekeeping == set(manifest["tables"][table]), table
-    assert set(manifest["collections"]) == {
+    assert set(manifest["knowledge"]) == {
         p.name for p in Path("packs/merchant/knowledge").iterdir() if p.is_dir()
     }
     assert set(manifest["memories"]) == {"working", "episodic", "semantic", "procedural"}

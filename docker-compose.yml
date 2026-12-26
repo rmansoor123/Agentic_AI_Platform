@@ -103,7 +103,7 @@ services:
     mem_limit: 128m
     command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies", "/pack-policies"]
     environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
-    volumes: ["./policies/platform:/policies:ro", "./packs/merchant/policies:/pack-policies:ro"]
+    volumes: ["./policies/platform:/policies:ro", "./packs/merchant/policies:/pack-policies/merchant:ro"]
     # No shell in the image; policy-service's health check covers it.
   registry-service:
     <<: *service
@@ -336,6 +336,7 @@ services:
     <<: *service
     command: ["uvicorn", "channel_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      PACK_DIR: packs/merchant   # whose help pages show when nothing else works
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       SERVICE_KEY: ${SVC_KEY_CHANNEL}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -694,7 +695,7 @@ services:
     <<: *service
     restart: "no"
     profiles: [seed]
-    command: ["python", "scripts/seed.py"]
+    command: ["python", "-m", "scripts.seed"]
     environment:
       OWNER_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
       IDENTITY_URL: http://identity-service:8000
@@ -702,6 +703,7 @@ services:
       CONTEXT_URL: http://context-service:8000
       KNOWLEDGE_URL: http://knowledge-service:8000
       EVAL_URL: http://eval-service:8000
+      PROVISIONING_URL: http://provisioning-service:8000
 networks:
   web: {internal: true}     # the only network from which the website tool reads pages (TOOL-F15)
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)

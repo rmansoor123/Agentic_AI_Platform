@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
 import yaml
+from common.audit import note
 from common.auth import Claims, require_claims
 from common.clients import Services
 from common.config import env
@@ -19,12 +20,14 @@ from common.embedding import as_vector
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, settings_of
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from schemas.definition import MAX_BYTES, Problem, check, json_schema, line_of, parse
+from schemas.pack import OPEN_CLASSES, Pack, for_org, packs
 from schemas.templates import TEMPLATES, Answers, build
 
+from provisioning_service import content
 from provisioning_service.intake import Idea, alike, score, tier, vectors
 from provisioning_service.validate import Catalog, references
 
@@ -266,7 +269,7 @@ async def from_template(name: str, body: Answers, claims: Admin, authorization: 
 
 async def hidden_from(definition: dict[str, Any], token: str) -> list[str]:
     """Results the agent will get with parts left out, because it may not see that kind of data. Allowed, but easy to miss."""
-    may = {"public", *definition["risk"].get("data_classes", [])}
+    may = {*OPEN_CLASSES, *definition["risk"].get("data_classes", [])}
     names = {t if isinstance(t, str) else next(iter(t)) for t in definition.get("tools", [])}
     out = []
     for t in await services.call("GET", "REGISTRY", "/v1/tools", token):
@@ -409,7 +412,14 @@ async def apply(body: Apply, claims: Admin, authorization: Auth) -> dict[str, An
     verdict, definition = await verdict_on(body, claims, token)
     if definition is None or not verdict.valid:
         return {"run_id": None, "status": "invalid", "steps": []} | verdict.model_dump()
-    run = new_run(definition["metadata"]["name"], "apply", claims.sub, body.semver or semver_of(definition))
+    run = await applied(definition, body, claims, token, "apply")
+    return run | {"problems": []}
+
+
+async def applied(
+    definition: dict[str, Any], body: Apply, claims: Claims, token: str, reason: str
+) -> dict[str, Any]:
+    run = new_run(definition["metadata"]["name"], reason, claims.sub, body.semver or semver_of(definition))
     await save(claims.org_id, run)
     try:
         await roll_out(run, body, definition, token)
@@ -419,7 +429,240 @@ async def apply(body: Apply, claims: Admin, authorization: Auth) -> dict[str, An
         log.exception("applying %s failed", run["agent"])
         run |= {"status": "failed", "error": "unexpected error; see the log of provisioning-service"}
     await save(claims.org_id, run)
-    return run | {"problems": []}
+    return run
+
+
+# ---- Packs and the organization's own settings (PACK-F02, XC-TEN-03, ADR-0036) ----
+
+
+@app.get("/v1/packs")
+async def list_packs(claims: Admin) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = {r["pack"]: r for r in await conn.fetch("SELECT * FROM pack_installs")}
+    out = []
+    for name, p in packs().items():
+        row, m = rows.get(name), p.manifest
+        out.append(
+            {
+                "pack": name, "title": m.title, "about": m.about, "version": p.version, "agents": sorted(m.agents),
+                "servers": sorted(m.servers), "collections": sorted(m.knowledge), "policies": m.policies,
+                "status": row["status"] if row else "not installed", "installed_version": row["version"] if row else None,
+                "result": json.loads(row["result"]) if row else {},
+            }
+        )  # fmt: skip
+    return out
+
+
+@app.get("/v1/packs/{name}/servers")
+async def servers_of(name: str, claims: Annotated[Claims, Depends(require_claims)]) -> list[dict[str, Any]]:
+    """The exact text a security reviewer approves, before anything of the pack is registered."""
+    if not {"platform_admin", "reviewer:agent-security"} & set(claims.roles) or claims.actor:
+        raise PlatformError("FORBIDDEN", "only for administrators and security reviewers")
+    return the_pack(name).servers()
+
+
+BASE = "platform"
+
+
+def the_pack(name: str) -> Pack:
+    if name not in packs():
+        raise PlatformError("NOT_FOUND", "no such pack")
+    return packs()[name]
+
+
+class Install(BaseModel):
+    monthly_usd: dict[
+        str, float
+    ] = {}  # by agent, where the pack's own budget does not fit; kept for upgrades
+    bypass_reason: str | None = Field(default=None, min_length=10, max_length=500)  # instead of evals
+
+
+def stepped_up(claims: Claims, why: str) -> None:
+    if not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", f"confirm your identity again to {why}")
+
+
+@app.post("/v1/packs/{name}/install")
+async def install(name: str, body: Install, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    """Installs or upgrades. It goes as far as it can, says who must approve what, and continues when called again."""
+    pack, token = the_pack(name), authorization.split(" ", 1)[1]
+    if body.bypass_reason:
+        stepped_up(claims, "skip the evals")
+    async with db.tx(claims.org_id) as conn:
+        before = await conn.fetchrow("SELECT * FROM pack_installs WHERE pack=$1", name)
+        region = await conn.fetchval("SELECT region FROM organizations WHERE org_id=$1", claims.org_id)
+        base = await conn.fetchval("SELECT 1 FROM pack_installs WHERE pack=$1 AND status='installed'", BASE)
+    if name != BASE and not base:
+        raise PlatformError("INVALID_REQUEST", f"install the pack {BASE} first: the others build on it")
+    if before and content.numbers(before["version"]) > content.numbers(pack.version):
+        raise PlatformError(
+            "IDEMPOTENCY_CONFLICT", f"version {before['version']} is installed, which is newer"
+        )
+    choices = (json.loads(before["choices"]) if before else {}) | body.monthly_usd
+    if odd := sorted(choices.keys() - pack.manifest.agents.keys()):
+        raise PlatformError("INVALID_REQUEST", f"this pack has no agent {', '.join(odd)}")
+    ours = [tuple(x) for x in json.loads(before["switched_off"])] if before else []
+    result: dict[str, Any] = {
+        "servers_to_approve": await content.register_tools(services, pack, token),
+        "agents": {},
+    }
+    if not result["servers_to_approve"]:
+        await content.load(services, pack, token)
+        off = await content.outdated(services, pack, token) if before else []
+        earlier = {
+            *(json.loads(before["result"]).get("agents", {}) if before else {}),
+            *(n for lv, n in ours if lv == "agent"),
+        }
+        off += [("agent", a) for a in sorted(earlier - pack.manifest.agents.keys())]
+        ours = await content.switches(
+            services, token, ours, off, f"no longer part of the pack {name} {pack.version}"
+        )
+        for d in pack.agents():
+            agent = d["metadata"]["name"]
+            wanted = for_org(d, claims.org_id, region, choices.get(agent))
+            result["agents"][agent] = await one_agent(
+                wanted, body.bypass_reason, claims, token, talks=name != BASE
+            )
+    states = {a["status"] for a in result["agents"].values()}
+    done = not result["servers_to_approve"] and states <= {"done", "switched off", "not possible here"}
+    status = "installed" if done else "waiting"
+    await record(claims, pack, status, choices, ours, result)
+    if done and pack.manifest.default_agent:
+        async with db.tx(claims.org_id) as conn:
+            await conn.execute(
+                "UPDATE organizations SET settings = jsonb_build_object('default_agent', $2::text) || settings, updated_at=now()"
+                " WHERE org_id=$1", claims.org_id, pack.manifest.default_agent,
+            )  # fmt: skip
+    return {"pack": name, "version": pack.version, "status": status} | result
+
+
+async def one_agent(
+    d: dict[str, Any], why: str | None, claims: Claims, token: str, talks: bool
+) -> dict[str, Any]:
+    """The agents of the base pack only grade others. They talk to nobody, so they have no channels, memory or targets to check."""
+    name = d["metadata"]["name"]
+    try:
+        versions = await services.call("GET", "REGISTRY", f"/v1/agents/{name}/versions", token)
+    except PlatformError as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+        versions = []
+    if live := max((v for v in versions if v["live_at"]), key=lambda v: v["live_at"], default=None):
+        try:
+            now = await services.call("GET", "REGISTRY", f"/v1/versions/{live['version_id']}", token)
+        except PlatformError as exc:
+            if exc.code != "NOT_FOUND":
+                raise
+            return {
+                "status": "switched off",
+                "changed": False,
+                "detail": "a person stopped it, and only a person can start it",
+            }
+        if now["definition"] == d:
+            return {"status": "done", "version_id": live["version_id"], "changed": False}
+    found, _ = await judge(d, claims.org_id, token) if talks else ([], None)
+    if found:  # for example, no model for this job in the organization's region
+        return {"status": "not possible here", "problems": [f"{p.path}: {p.message}" for p in found]}
+    run = await applied(d, Apply(definition=d, bypass_reason=why), claims, token, "pack")
+    last = run["steps"][-1] if run["steps"] else {"detail": ""}
+    return {
+        "status": run["status"], "version_id": run["version_id"], "changed": True,
+        "detail": run["error"] or last["detail"],
+    }  # fmt: skip
+
+
+async def record(
+    claims: Claims,
+    pack: Pack,
+    status: str,
+    choices: dict[str, float],
+    ours: list[tuple[str, str]],
+    result: dict[str, Any],
+) -> None:
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute(
+            "INSERT INTO pack_installs (org_id, pack, version, status, choices, switched_off, result, changed_by)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id, pack) DO UPDATE SET version=$3, status=$4, choices=$5,"
+            " switched_off=$6, result=$7, changed_by=$8, updated_at=now()",
+            claims.org_id, pack.name, pack.version, status, json.dumps(choices), json.dumps(ours), json.dumps(result), claims.sub,
+        )  # fmt: skip
+        await note(conn, claims, f"pack.{status}", {"pack": pack.name, "version": pack.version})
+
+
+class Uninstall(BaseModel):
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@app.post("/v1/packs/{name}/uninstall")
+async def uninstall(name: str, body: Uninstall, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    """Its agents and tools stop from the next call. Conversations, knowledge and memories stay, and installing it again
+    brings everything back. To delete the data as well, destroy the keys."""
+    pack, token = the_pack(name), authorization.split(" ", 1)[1]
+    if name == BASE:
+        raise PlatformError("INVALID_REQUEST", "every other pack builds on this one")
+    stepped_up(claims, "remove a pack")
+    async with db.tx(claims.org_id) as conn:
+        before = await conn.fetchrow(
+            "SELECT * FROM pack_installs WHERE pack=$1 AND status<>'uninstalled'", name
+        )
+        rest = await conn.fetch(
+            "SELECT pack FROM pack_installs WHERE pack<>$1 AND status<>'uninstalled'", name
+        )
+        chosen = await settings_of(conn, claims.org_id)
+    if before is None:
+        raise PlatformError("NOT_FOUND", "this pack is not installed")
+    shared = {t["name"] for r in rest if r["pack"] in packs() for t in packs()[r["pack"]].tools()}
+    off = await content.everything(services, pack, token, shared)
+    ours = [tuple(x) for x in json.loads(before["switched_off"])]
+    ours = await content.switches(services, token, ours, [*ours, *off], f"pack {name} removed: {body.reason}")
+    if chosen.get("default_agent") in pack.manifest.agents:
+        async with db.tx(claims.org_id) as conn:
+            await conn.execute(
+                "UPDATE organizations SET settings = settings - 'default_agent', updated_at=now() WHERE org_id=$1",
+                claims.org_id,
+            )
+    await record(claims, pack, "uninstalled", json.loads(before["choices"]), ours, {"reason": body.reason})
+    return {"pack": name, "status": "uninstalled", "switched_off": ours}
+
+
+class Settings(BaseModel):
+    """Only what is sent changes; null takes a setting away. The tool lists make the rules stricter, never looser."""
+
+    model_config = ConfigDict(extra="forbid")
+    default_agent: str | None = None
+    monthly_budget_usd: float | None = Field(default=None, ge=0)
+    denied_tools: list[str] | None = None
+    confirm_tools: list[str] | None = None
+
+
+@app.get("/v1/organization")
+async def organization(claims: Admin) -> dict[str, Any]:
+    async with db.tx(claims.org_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT org_id, name, region, settings FROM organizations WHERE org_id=$1", claims.org_id
+        )
+    return dict(row) | {"settings": json.loads(row["settings"])}
+
+
+@app.patch("/v1/organization")
+async def change_organization(body: Settings, claims: Admin, authorization: Auth) -> dict[str, Any]:
+    stepped_up(claims, "change the organization's rules")
+    sent = body.model_dump(exclude_unset=True)
+    known = {
+        t["name"] for t in await services.call("GET", "REGISTRY", "/v1/tools", authorization.split(" ", 1)[1])
+    }
+    if odd := sorted(
+        {*(body.denied_tools or []), *(body.confirm_tools or [])} - known
+    ):  # a typo must not look like a rule
+        raise PlatformError("INVALID_REQUEST", f"no such tool: {', '.join(odd)}")
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute(
+            "UPDATE organizations SET settings = jsonb_strip_nulls(settings || $2::jsonb), updated_at=now() WHERE org_id=$1",
+            claims.org_id,
+            json.dumps(sent),
+        )
+        await note(conn, claims, "organization.settings", sent)
+    return await organization(claims)
 
 
 COLUMNS = (

@@ -19,7 +19,7 @@ from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB, owned_session
+from common.tenancy import TenantDB, default_agent, owned_session
 from common.vault import seal, unseal_rows
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import Response, StreamingResponse
@@ -124,7 +124,7 @@ class DomainEventIn(BaseModel):
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     channel: Channel
-    target_agent: str = "merchant-support"
+    target_agent: str | None = None  # the organization's default agent if left out
     session_id: str | None = None
     agent_version_id: str | None = None  # evals only: test exactly this version
     locale: str = "en-US"
@@ -136,18 +136,19 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
     token = authorization.split(" ", 1)[1]
     trace_id = new_id("trc")
     with request_trace(trace_id), span("channel", body.channel):
-        if body.session_id:
-            await session_of(claims, body.session_id)
+        known = await session_of(claims, body.session_id) if body.session_id else None
         session_id = body.session_id or new_id("ses")
         if (body.agent_version_id or body.event) and not claims.dry_run:
             raise PlatformError("FORBIDDEN", "only a dry run can choose a version or an event")
         if body.session_id and await taken_over(claims, body.session_id):
             return await to_person(claims, body.session_id, body.text, trace_id)
+        # A conversation stays with its agent unless the caller names another one.
+        agent = body.target_agent or (known or {}).get("agent_name") or await default_agent(db, claims.org_id)
         if body.agent_version_id:
             version = body.agent_version_id
             delegated = await services.exchange(token, agent_version_id=version)
         else:
-            delegated, version = await delegate(token, body.target_agent, session_id)
+            delegated, version = await delegate(token, agent, session_id)
         # Screened before it is stored or passed on. If the check cannot run, the message is refused.
         checked = await services.call(
             "POST",
@@ -165,7 +166,7 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
         if checked["action"] in ("block", "escalate"):
             raise PlatformError(
                 "POLICY_DENIED",
-                "I can't act on a request like that. I can help with your card readers and deposits.",
+                f"I can't act on a request like that. {HELP.get('offer', '')}".strip(),
             )
         text = checked["content"]["text"]
         envelope = Envelope.model_validate(
@@ -184,7 +185,7 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
                     "auth_strength": "device_session" if body.channel == "clover_device" else "session",
                 },
                 "capabilities": CAPABILITIES[body.channel],
-                "target_agent": body.target_agent,
+                "target_agent": agent,
                 "trigger": {"type": "message"}
                 if body.event is None
                 else {
@@ -204,7 +205,7 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
                 claims.subtenant_id,
                 claims.sub,
                 body.channel,
-                body.target_agent,
+                agent,
             )
             await conn.execute(
                 "INSERT INTO messages (org_id, message_id, session_id, trace_id, role, content) VALUES ($1,$2,$3,$4,'user',$5)",
@@ -454,7 +455,15 @@ class Feedback(BaseModel):
 
 @app.post("/v1/feedback", status_code=201)
 async def feedback(body: Feedback, claims: User, authorization: Auth) -> dict[str, str]:
-    delegated, version = await delegate(authorization.split(" ", 1)[1], "merchant-support")
+    async with db.tx(claims.org_id) as conn:
+        agent = await conn.fetchval(
+            "SELECT s.agent_name FROM runs r JOIN sessions s USING (org_id, session_id) WHERE r.trace_id=$1 AND r.user_id=$2",
+            body.trace_id,
+            claims.sub,
+        )
+    if agent is None:
+        raise PlatformError("NOT_FOUND", "no such conversation")
+    delegated, version = await delegate(authorization.split(" ", 1)[1], agent)
     checked = await services.call(
         "POST",
         "GUARDRAIL",
@@ -591,7 +600,7 @@ async def agent_versions(name: str, _: User, authorization: Auth) -> list[dict[s
 
 def fallback() -> dict[str, Any]:
     """Help that needs no other service. Read once at start from the pack that this deployment serves (CHAN-F10)."""
-    pack = Path(env("PACK_DIR", "packs/merchant"))
+    pack = Path(env("PACK_DIR"))
     out: dict[str, Any] = yaml.safe_load((pack / "degraded.yaml").read_text())
     for article in out["articles"]:
         _, head, text = (pack / "knowledge" / article.pop("file")).read_text().split("---\n", 2)
@@ -659,7 +668,7 @@ STATES = {"resolved": "completed", "escalated": "input-required", "failed": "fai
 async def task(
     name: str, body: Rpc, claims: Annotated[Claims, Depends(require_claims)], authorization: Auth
 ) -> dict[str, Any]:
-    """A task from another agent, for the same person and merchant. It waits for the answer."""
+    """A task from another agent, for the same person and customer. It waits for the answer."""
     head = {"jsonrpc": "2.0", "id": body.id}
     if body.method != "message/send":
         return head | {"error": {"code": -32601, "message": "only message/send is supported"}}
@@ -823,10 +832,10 @@ PORTAL = [
     ("POST", r"versions/ver_[0-9A-Z]{26}/(submit|reviews)", "REGISTRY"),
     ("GET", r"prompts", "CONTEXT"),
     ("GET", r"collections", "KNOWLEDGE"),
-    ("GET", r"templates|runs|runs/prv_[0-9A-Z]{26}|intakes", "PROVISIONING"),
+    ("GET", r"packs|organization|templates|runs|runs/prv_[0-9A-Z]{26}|intakes", "PROVISIONING"),
     (
         "POST",
-        r"templates/[a-z]+/build|drafts|definitions:(validate|apply)|intakes(/int_[0-9A-Z]{26})?",
+        r"packs/[a-z-]+/(install|uninstall)|templates/[a-z]+/build|drafts|definitions:(validate|apply)|intakes(/int_[0-9A-Z]{26})?",
         "PROVISIONING",
     ),
     ("GET", r"playground/scenarios|datasets", "EVAL"),
@@ -867,7 +876,7 @@ async def portal(path: str, request: Request, _: User, authorization: Auth) -> R
         token,
         body,
         params=dict(request.query_params),
-        timeout_s=200 if path == "playground" else None,  # it waits for the agent
+        timeout_s=200 if path == "playground" or path.endswith("/install") else None,
     )
     keep = {k: r.headers[k] for k in ("content-type", "content-disposition") if k in r.headers}
     return Response(r.content, r.status_code, keep)

@@ -17,6 +17,8 @@ class Vocabulary:
         self._records = {k: re.compile(v, re.I) for k, v in merged("system_of_record").items()}
         self._isolation, self._tools = merged("isolation"), merged("tool_topics")
         self.names = set(self._topics)
+        self.notes = {k: set(v) for k, v in merged("notes").items()}
+        self.passing = [t for f in files for t in f.get("passing", [])]
         self.private = {t for f in files for t in f.get("private_topics", [])}
 
     def topics(self, text: str) -> set[str]:

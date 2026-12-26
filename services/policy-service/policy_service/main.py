@@ -13,7 +13,7 @@ from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, settings_of
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 from telemetry.redaction import redact
@@ -65,10 +65,16 @@ async def decide(
 ) -> Decision:
     if body.subject.get("org_id") != claims.org_id:
         raise PlatformError("FORBIDDEN", "subject belongs to another organization")
+    async with db.tx(claims.org_id) as conn:
+        chosen = await settings_of(conn, claims.org_id)
+    # Always set here, so a caller cannot leave the organization's own rules out or change them.
+    own = {k: chosen.get(k, []) for k in ("denied_tools", "confirm_tools")}
+    asked = body.model_dump(exclude={"trace_id"})
+    asked["context"] = asked["context"] | {"organization": own}
     try:
         r = await opa.post(
             f"/v1/data/platform/{package(body.action)}/decision",
-            json={"input": body.model_dump(exclude={"trace_id"})},
+            json={"input": asked},
         )
         r.raise_for_status()
         result = r.json()["result"]
