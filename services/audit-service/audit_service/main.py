@@ -28,6 +28,7 @@ SOURCES = {
     "agent_identities": "version_id",
     "audit_events": "event_id",
     "scorecards": "scorecard_id",
+    "experiments": "experiment_id",
 }
 
 

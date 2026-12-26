@@ -199,4 +199,4 @@ async def test_metrics_name_no_person_and_alerts_need_the_key():
         )
         assert r.status_code == 401
         loaded = (await c.get(PROMETHEUS + "/api/v1/rules")).json()["data"]["groups"]
-        assert json.dumps(loaded).count('"health": "ok"') == 7
+        assert json.dumps(loaded).count('"health": "ok"') == 8

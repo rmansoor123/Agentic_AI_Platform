@@ -2,12 +2,14 @@
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import re
 import time
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -19,7 +21,8 @@ from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, UniqueViolation
+from common.vault import unseal, unseal_rows
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 
@@ -27,6 +30,7 @@ from eval_service.benchmark import answered, verdict
 from eval_service.cases import Case, Question
 from eval_service.gate import decide, strictest, thresholds
 from eval_service.labels import Labels, trace_hex
+from eval_service.live import breach, cluster, difference, points, sample_size
 from eval_service.retrieval import average, measure
 from eval_service.rubrics import RUBRICS, agreement, customer_messages, judge_messages, read_scores
 from eval_service.scoring import score, share, summarize
@@ -47,7 +51,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     labels = Labels()
     db, services = await TenantDB.connect(env("DATABASE_URL")), Services(timeout_s=30)
     patient = Services(timeout_s=100)
+    background(watch())
     yield
+    for task in tasks:
+        task.cancel()
     await labels.close()
     await patient.close()
     await services.close()
@@ -932,3 +939,463 @@ async def simulate_decision(
         "POST", "CORE", f"/cases/{case_id}/resolve", authorization.split(" ", 1)[1]
     )
     return out
+
+
+# ---- Experiments on live traffic (EVAL-F09, ADR-0025) ----
+
+WATCH_S = 10
+AGENTS = "(SELECT v.org_id, v.version_id, a.name AS agent FROM agent_versions v JOIN agents a USING (org_id, agent_id))"
+
+
+class ExperimentIn(BaseModel):
+    mode: Literal["shadow", "canary", "ab"]
+    agent_version_id: str
+    percent: int = Field(default=10, ge=1, le=50)
+    conversations: int = Field(default=20, ge=1, le=100)  # shadow only: how many recent ones to replay
+    bypass_reason: str | None = Field(default=None, min_length=10, max_length=500)
+
+
+async def set_traffic(org: str, version_id: str, percent: int) -> None:
+    own = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
+    await services.call("POST", "REGISTRY", f"/v1/versions/{version_id}/traffic", own, {"percent": percent})
+
+
+async def arm(conn: Any, version_id: str, since: Any) -> dict[str, Any]:
+    """How one version has done with real users since the experiment began."""
+    row = await conn.fetchrow(
+        "SELECT count(*) AS runs, count(*) FILTER (WHERE status='failed' OR error <> 'tool_switched_off') AS failed,"
+        " count(*) FILTER (WHERE outcome='resolved') AS resolved, count(*) FILTER (WHERE outcome='escalated') AS escalated,"
+        " percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM answered_at - created_at)) AS p95_s,"
+        " count(*) FILTER (WHERE EXISTS (SELECT 1 FROM guardrail_events g WHERE g.trace_id=r.trace_id AND g.checkpoint='output'"
+        "   AND g.action IN ('rewrite','block'))) AS corrected,"
+        " (SELECT count(*) FROM feedback_events f JOIN runs x USING (trace_id) WHERE x.version_id=$1 AND x.created_at>=$2 AND f.thumb='up') AS helpful,"
+        " (SELECT count(*) FROM feedback_events f JOIN runs x USING (trace_id) WHERE x.version_id=$1 AND x.created_at>=$2 AND f.thumb IS NOT NULL) AS rated,"
+        " (SELECT coalesce(sum(cost_usd),0) FROM cost_records c WHERE c.version_id=$1 AND c.created_at>=$2 AND NOT c.dry_run) AS cost_usd"
+        " FROM runs r WHERE version_id=$1 AND created_at>=$2 AND NOT dry_run AND status IN ('done','failed','waiting') AND outcome IS NOT NULL",
+        version_id,
+        since,
+    )
+    return dict(row) | {
+        "cost_usd": float(row["cost_usd"]),
+        "p95_s": None if row["p95_s"] is None else round(float(row["p95_s"]), 2),
+    }
+
+
+async def compared(conn: Any, x: Any) -> dict[str, Any]:
+    new, old = (
+        await arm(conn, x["version_id"], x["created_at"]),
+        await arm(conn, x["baseline_version_id"], x["created_at"]),
+    )
+    return {
+        "new": new,
+        "in_service": old,
+        "resolved": difference(new["resolved"], new["runs"], old["resolved"], old["runs"]),
+        "helpful": difference(new["helpful"], new["rated"], old["helpful"], old["rated"]),
+    }
+
+
+async def close_experiment(org: str, x: Any, status: str, reason: str | None) -> bool:
+    async with db.tx(org) as conn:
+        result = await compared(conn, x) if x["mode"] != "shadow" else json.loads(x["result"])
+        return bool(
+            await conn.fetchval(
+                "UPDATE experiments SET status=$2, reason=$3, result=$4, ended_at=now(), updated_at=now()"
+                " WHERE experiment_id=$1 AND status='running' RETURNING 1",
+                x["experiment_id"],
+                status,
+                reason,
+                json.dumps(result),
+            )
+        )
+
+
+async def check_experiment(org: str, x: Any) -> None:
+    token = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
+    agents = await services.call("GET", "REGISTRY", "/v1/agents", token)
+    canary = next((a["canary"] for a in agents if a["name"] == x["agent"]), None)
+    if not canary or canary["version_id"] != x["version_id"]:
+        await close_experiment(org, x, "stopped", "its share of conversations was changed by hand")
+        return
+    version = await version_of(org, x["version_id"])
+    async with db.tx(org) as conn:
+        stats = await arm(conn, x["version_id"], x["created_at"])
+    reason = breach(stats, version["definition"].get("slos", {}).get("latency_p95_s"))
+    if reason is None:
+        return
+    await set_traffic(org, x["version_id"], 0)  # first stop the harm, then write about it
+    if await close_experiment(org, x, "rolled_back", reason):
+        log.warning("canary %s rolled back: %s", x["version_id"], reason)
+        async with db.tx(org) as conn:
+            await conn.execute(
+                "INSERT INTO incidents (org_id, incident_id, fingerprint, alert, severity, agent, summary, started_at, ended_at, action_taken)"
+                " VALUES ($1,$2,$3,'CanaryRolledBack','critical',$4,$5,now(),now(),'new conversations go to the version in service again')",
+                org,
+                new_id("inc"),
+                x["experiment_id"],
+                x["agent"],
+                f"{x['agent']} {version['semver']} was taken out of its trial: {reason}",
+            )
+
+
+async def watch() -> None:
+    """Judges every running canary and A/B test from what its conversations did. State is in the database, so a
+    restart loses nothing."""
+    while True:
+        try:
+            for org in await db.all_orgs():
+                async with db.tx(org) as conn:
+                    running = await conn.fetch(
+                        "SELECT * FROM experiments WHERE status='running' AND mode <> 'shadow'"
+                        " AND created_at < now() - interval '10 seconds'"  # younger ones are still being set up
+                    )
+                for x in running:
+                    await check_experiment(org, x)
+        except Exception:
+            log.exception("could not check the running experiments")
+        await asyncio.sleep(WATCH_S)
+
+
+async def openings(org: str, agent: str, count: int) -> list[Case]:
+    """The first message of recent real conversations, to be asked again in the sandbox. Private numbers were masked
+    before they were stored."""
+    async with db.tx(org) as conn:
+        rows = await conn.fetch(
+            "SELECT DISTINCT ON (r.session_id) r.trace_id, m.content, r.created_at FROM runs r"
+            f" JOIN messages m USING (org_id, trace_id) JOIN {AGENTS} v USING (org_id, version_id)"
+            " WHERE v.agent=$1 AND NOT r.dry_run AND m.role='user' ORDER BY r.session_id, r.created_at",
+            agent,
+        )
+        newest = sorted(rows, key=lambda r: r["created_at"], reverse=True)[:count]
+        texts = []
+        for r in newest:
+            try:
+                texts += await unseal(conn, [r["content"]])
+            except PlatformError:  # this customer has been forgotten
+                continue
+    return [
+        Case.model_validate(
+            {"case_id": f"live-{i:03d}", "agent": agent, "tags": ["live"], "fixtures": {"scenario": env("SHADOW_SCENARIO", "SCN-SHOP")},
+             "conversation": [{"role": "user", "content": t}], "expected": {}}
+        )
+        for i, t in enumerate(texts)
+    ]  # fmt: skip
+
+
+async def shadow(
+    org: str, x: dict[str, Any], version: dict[str, Any], old: dict[str, Any], cases: list[Case]
+) -> None:
+    """Both versions answer the same real questions in the sandbox. Nobody sees the answers and nothing real changes."""
+    status, result = "stopped", {}
+    try:
+        sides: dict[str, dict[str, Any]] = {}
+        outcomes: list[list[str]] = []
+        for name, v in (("new", version), ("in_service", old)):
+            run = await open_run(org, v, f"live-conversations@{x['experiment_id']}", whole=False)
+            found = await run_all(org, run, v, cases, 5, len(cases))
+            if not found:
+                raise PlatformError("UNAVAILABLE", "the replay failed")
+            corrected = sum(bool(r["corrected"]) for r in found)
+            sides[name] = summarize(found, {}) | {"run_id": run, "corrected": corrected}
+            outcomes.append([r["outcome"] for r in found])
+        same = sum(a == b for a, b in zip(*outcomes, strict=True))
+        status, result = "done", sides | {"same_outcome": share(same, len(cases))}
+    except Exception:
+        log.exception("shadow run %s failed", x["experiment_id"])
+    async with db.tx(org) as conn:
+        await conn.execute(
+            "UPDATE experiments SET status=$2, result=$3, ended_at=now(), updated_at=now() WHERE experiment_id=$1",
+            x["experiment_id"],
+            status,
+            json.dumps(result),
+        )
+
+
+@app.post("/v1/experiments", status_code=202)
+async def experiment(
+    body: ExperimentIn, claims: Admin, authorization: Annotated[str, Header()]
+) -> dict[str, Any]:
+    org = claims.org_id
+    version = await version_of(org, body.agent_version_id)
+    live = await in_service(org, version["name"])
+    if live is None or live == version["version_id"]:
+        raise PlatformError("INVALID_REQUEST", "an experiment needs another version in service")
+    x = {
+        "org_id": org, "experiment_id": new_id("exp"), "mode": body.mode, "agent": version["name"],
+        "version_id": version["version_id"], "baseline_version_id": live,
+        "percent": 0 if body.mode == "shadow" else body.percent, "created_by": claims.sub,
+    }  # fmt: skip
+    cases = await openings(org, version["name"], body.conversations) if body.mode == "shadow" else []
+    if body.mode == "shadow" and not cases:
+        raise PlatformError("INVALID_REQUEST", "there are no conversations to replay yet")
+    try:
+        async with db.tx(org) as conn:
+            await conn.execute(
+                "INSERT INTO experiments (org_id, experiment_id, mode, agent, version_id, baseline_version_id, percent, created_by)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                *x.values(),
+            )
+    except UniqueViolation as exc:
+        raise PlatformError(
+            "IDEMPOTENCY_CONFLICT", "this agent already has an experiment on live traffic"
+        ) from exc
+    if body.mode != "shadow":
+        # After the record is stored, never inside its transaction: both services write to the same audit chain, which
+        # has one writer at a time. With this person's own token, so the registry refuses a version without passed evals.
+        change = {"percent": body.percent, "bypass_reason": body.bypass_reason}
+        path, token = f"/v1/versions/{version['version_id']}/traffic", authorization.split(" ", 1)[1]
+        try:
+            await services.call("POST", "REGISTRY", path, token, change)
+        except PlatformError as exc:
+            await close_experiment(
+                org, x | {"created_at": datetime.now(UTC)}, "stopped", f"not started: {exc.detail}"
+            )
+            raise
+    if body.mode == "shadow":
+        background(shadow(org, x, version, await version_of(org, live), cases))
+    return {k: x[k] for k in ("experiment_id", "mode", "percent", "version_id", "baseline_version_id")}
+
+
+async def experiment_of(conn: Any, experiment_id: str) -> Any:
+    row = await conn.fetchrow("SELECT * FROM experiments WHERE experiment_id=$1", experiment_id)
+    if row is None:
+        raise PlatformError("NOT_FOUND", "no such experiment")
+    return row
+
+
+@app.get("/v1/experiments")
+async def experiments(claims: Admin) -> list[dict[str, Any]]:
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch("SELECT * FROM experiments ORDER BY created_at DESC LIMIT 50")
+        return [
+            dict(r)
+            | {
+                "result": await compared(conn, r)
+                if r["status"] == "running" and r["mode"] != "shadow"
+                else json.loads(r["result"])
+            }
+            for r in rows
+        ]
+
+
+class Finish(BaseModel):
+    promote: bool
+
+
+@app.post("/v1/experiments/{experiment_id}/finish")
+async def finish(
+    experiment_id: str, body: Finish, claims: Admin, authorization: Annotated[str, Header()]
+) -> dict[str, str]:
+    """A person ends it: the new version takes every conversation, or none."""
+    async with db.tx(claims.org_id) as conn:
+        x = await experiment_of(conn, experiment_id)
+    if x["status"] != "running" or x["mode"] == "shadow":
+        raise PlatformError("INVALID_REQUEST", "this experiment is not running on live traffic")
+    await services.call(
+        "POST",
+        "REGISTRY",
+        f"/v1/versions/{x['version_id']}/traffic",
+        authorization.split(" ", 1)[1],
+        {"percent": 100 if body.promote else 0},
+    )
+    status = "promoted" if body.promote else "stopped"
+    await close_experiment(claims.org_id, x, status, f"decided by {claims.sub}")
+    return {"experiment_id": experiment_id, "status": status}
+
+
+# ---- Daily jobs, started by workflow-worker ----
+
+
+async def conversation(conn: Any, session_id: str, trace_id: str) -> list[dict[str, str]]:
+    """Up to and including this exchange, oldest first. Empty if the customer has been forgotten."""
+    rows = await conn.fetch(
+        "SELECT role, content FROM messages WHERE session_id=$1 AND created_at <= (SELECT max(created_at) FROM messages WHERE trace_id=$2)"
+        " ORDER BY created_at DESC, message_id DESC LIMIT 10",
+        session_id,
+        trace_id,
+    )
+    try:
+        return [
+            {"role": r["role"], "content": r["content"]}
+            for r in await unseal_rows(conn, reversed(rows), "content")
+        ]
+    except PlatformError:
+        return []
+
+
+async def score_day(org: str) -> int:
+    """Grades a sample of the last day's real conversations (EVAL-F08). The sample is fixed by the trace ID, so
+    running the job again grades the same ones once."""
+    async with db.tx(org) as conn:
+        rows = await conn.fetch(
+            f"SELECT r.trace_id, r.session_id, r.version_id, v.agent, r.created_at::date AS day FROM runs r JOIN {AGENTS} v USING (org_id, version_id)"
+            " WHERE NOT r.dry_run AND r.outcome IS NOT NULL AND r.created_at > now() - interval '1 day' ORDER BY md5(r.trace_id)"
+        )
+        done = {
+            r["trace_id"]
+            for r in await conn.fetch(
+                "SELECT trace_id FROM online_scores WHERE day >= current_date - 1",
+            )
+        }
+    by_agent: dict[str, list[Any]] = {}
+    for r in rows:
+        by_agent.setdefault(r["agent"], []).append(r)
+    chosen = [r for rs in by_agent.values() for r in rs[: sample_size(len(rs))] if r["trace_id"] not in done]
+    token, gate = await token_for(org, env("EVAL_ADMIN", "usr_admin")), asyncio.Semaphore(5)
+    kept = 0
+
+    async def one(r: Any) -> None:
+        nonlocal kept
+        async with gate:
+            async with db.tx(org) as conn:
+                said = await conversation(conn, r["session_id"], r["trace_id"])
+                found = await conn.fetch(
+                    "SELECT tool, result_status, redacted_inputs FROM tool_call_records WHERE trace_id=$1 ORDER BY created_at",
+                    r["trace_id"],
+                )
+            if not said:
+                return
+            calls = [
+                {
+                    "tool": c["tool"],
+                    "status": c["result_status"],
+                    "arguments": json.loads(c["redacted_inputs"]),
+                }
+                for c in found
+            ]
+            scores = await grade(token, f"online:{r['trace_id']}", said, {}, calls)
+            if not scores:
+                return
+            async with db.tx(org) as conn:
+                await conn.execute(
+                    "INSERT INTO online_scores (org_id, trace_id, agent, version_id, day, scores, points) VALUES ($1,$2,$3,$4,$5,$6,$7)"
+                    " ON CONFLICT DO NOTHING",
+                    org,
+                    r["trace_id"],
+                    r["agent"],
+                    r["version_id"],
+                    r["day"],
+                    json.dumps(scores),
+                    points(scores),
+                )
+            kept += 1
+
+    await asyncio.gather(*(one(r) for r in chosen))
+    return kept
+
+
+async def group_complaints(org: str) -> int:
+    """Corrections, thumbs down and low grades that are about the same thing become one proposed case (EVAL-F11)."""
+    async with db.tx(org) as conn:
+        rows = await conn.fetch(
+            "SELECT r.trace_id, r.session_id, v.agent, array_agg(DISTINCT c.source) AS sources FROM ("
+            "  SELECT trace_id, CASE WHEN type='correction' THEN 'correction' ELSE 'thumbs down' END AS source FROM feedback_events"
+            "    WHERE (type='correction' OR thumb='down') AND created_at > now() - interval '7 days'"
+            "  UNION ALL SELECT trace_id, 'low grade' FROM online_scores WHERE points < 60 AND created_at > now() - interval '7 days') c"
+            f" JOIN runs r USING (trace_id) JOIN {AGENTS} v USING (org_id, version_id)"
+            " WHERE NOT r.dry_run AND NOT EXISTS (SELECT 1 FROM regression_candidates k WHERE r.trace_id = ANY(k.trace_ids))"
+            " GROUP BY 1,2,3 ORDER BY 1 LIMIT 500"
+        )
+        texts = {}
+        for r in rows:
+            said = [
+                t["content"]
+                for t in await conversation(conn, r["session_id"], r["trace_id"])
+                if t["role"] == "user"
+            ]
+            if said:
+                texts[r["trace_id"]] = said[-1]
+        known = await conn.fetch(
+            "SELECT candidate_id, agent, centroid FROM regression_candidates WHERE status='proposed'"
+        )
+    rows = [r for r in rows if r["trace_id"] in texts]
+    if not rows:
+        return 0
+    own = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
+    out = await services.call(
+        "POST", "MODEL", "/v1/embeddings", own, {"input": [texts[r["trace_id"]] for r in rows]}
+    )
+    vectors = {r["trace_id"]: d["embedding"] for r, d in zip(rows, out["data"], strict=True)}
+    sources = {r["trace_id"]: r["sources"] for r in rows}
+    async with db.tx(org) as conn:
+        for agent in {r["agent"] for r in rows}:
+            groups = cluster(
+                [(k["candidate_id"], k["centroid"]) for k in known if k["agent"] == agent],
+                [(r["trace_id"], vectors[r["trace_id"]]) for r in rows if r["agent"] == agent],
+            )
+            for key, traces in groups.items():
+                why = sorted({s for t in traces for s in sources[t]})
+                if isinstance(key, str):
+                    await conn.execute(
+                        "UPDATE regression_candidates SET trace_ids = trace_ids || $2, updated_at=now(),"
+                        " sources = (SELECT array_agg(DISTINCT s) FROM unnest(sources || $3::text[]) s) WHERE candidate_id=$1",
+                        key,
+                        traces,
+                        why,
+                    )
+                else:
+                    await conn.execute(
+                        "INSERT INTO regression_candidates (org_id, candidate_id, agent, trace_ids, sources, centroid) VALUES ($1,$2,$3,$4,$5,$6)",
+                        org,
+                        new_id("evr"),
+                        agent,
+                        traces,
+                        why,
+                        vectors[traces[0]],
+                    )
+    return len(rows)
+
+
+@app.post("/v1/jobs/online-evals")
+async def daily(x_service_key: Annotated[str, Header()]) -> dict[str, int]:
+    if not hmac.compare_digest(x_service_key.encode(), env("WORKER_KEY").encode()):
+        raise PlatformError("FORBIDDEN", "only the scheduler starts this job")
+    scored = grouped = 0
+    for org in await db.all_orgs():
+        scored += await score_day(org)
+        grouped += await group_complaints(org)
+    return {"scored": scored, "grouped": grouped}
+
+
+@app.get("/v1/candidates")
+async def candidates(claims: Admin) -> list[dict[str, Any]]:
+    """Proposed regression cases, largest group first. The example is read from the sealed conversation each time."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT candidate_id, agent, trace_ids, sources, status, created_at FROM regression_candidates"
+            " ORDER BY status <> 'proposed', cardinality(trace_ids) DESC, created_at DESC LIMIT 100"
+        )
+        out = []
+        for r in rows:
+            session = await conn.fetchval("SELECT session_id FROM runs WHERE trace_id=$1", r["trace_ids"][0])
+            said = await conversation(conn, session, r["trace_ids"][0]) if session else []
+            example = next((t["content"] for t in reversed(said) if t["role"] == "user"), None)
+            out.append(dict(r) | {"example": example, "count": len(r["trace_ids"])})
+    return out
+
+
+class Choice(BaseModel):
+    accept: bool
+
+
+@app.post("/v1/candidates/{candidate_id}")
+async def choose(candidate_id: str, body: Choice, claims: Admin) -> dict[str, Any]:
+    """The dataset owner decides. An accepted one comes back as a draft case; the owner adds what the right answer is,
+    because the platform cannot know that."""
+    status = "accepted" if body.accept else "rejected"
+    async with db.tx(claims.org_id) as conn:
+        row = await conn.fetchrow(
+            "UPDATE regression_candidates SET status=$2, decided_by=$3, updated_at=now() WHERE candidate_id=$1 AND status='proposed' RETURNING *",
+            candidate_id,
+            status,
+            claims.sub,
+        )
+        if row is None:
+            raise PlatformError("NOT_FOUND", "no such open proposal")
+        session = await conn.fetchval("SELECT session_id FROM runs WHERE trace_id=$1", row["trace_ids"][0])
+        said = await conversation(conn, session, row["trace_ids"][0]) if session else []
+    draft = {
+        "case_id": f"user-{candidate_id[-8:].lower()}", "agent": row["agent"], "tags": ["from-users"],
+        "fixtures": {"scenario": env("SHADOW_SCENARIO", "SCN-SHOP")},
+        "conversation": [t for t in said if t["role"] == "user"], "expected": {},
+    }  # fmt: skip
+    return {"candidate_id": candidate_id, "status": status, "draft_case": draft if body.accept else None}

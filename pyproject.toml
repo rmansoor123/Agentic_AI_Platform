@@ -35,6 +35,7 @@ dependencies = [
   "onnxruntime>=1.32.0",
   "tokenizers>=1.0.1",
   "numpy>=2.4.6",
+  "pyarrow>=27.0.0",
 ]
 [dependency-groups]
 dev = ["asyncpg-stubs", "mypy>=1.13", "pip-audit", "pre-commit", "pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "ruff>=0.8"]
@@ -59,11 +60,11 @@ ignore = ["E501"]  # ruff format owns layout; long SQL strings stay on one line
 "tests/**" = ["S", "ASYNC110"]
 "scripts/**" = ["S", "ASYNC"]
 "services/memory-service/**" = ["S608"]  # joins constant SQL fragments; values are always parameters
-"services/finops-service/**" = ["S608"]  # the same
+"services/{finops,eval}-service/**" = ["S608"]  # the same
 [tool.mypy]
 mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:services/model-gateway:services/context-service:services/agent-runtime:services/channel-gateway:services/eval-service:services/knowledge-service:services/memory-service:services/workflow-worker:services/audit-service:services/finops-service:packs/merchant"
 explicit_package_bases = true
 strict = true
 [[tool.mypy.overrides]]
-module = ["aiokafka", "jsonschema", "onnxruntime", "yaml"]
+module = ["pyarrow.*", "aiokafka", "jsonschema", "onnxruntime", "yaml"]
 ignore_missing_imports = true

@@ -27,6 +27,8 @@ HELP = {
     "tool_calls": "Tool calls by result",
     "agent_feedback": "Thumbs up and down",
     "agent_scorecard": "Latest release scorecard of the version in service or last tested",
+    "online_score": "Average grade of real conversations, 0 to 100",
+    "online_samples": "Real conversations graded",
     "reviews_pending": "Decisions waiting for a reviewer",
     "kill_switches_active": "Things switched off right now",
     "incidents_open": "Incidents that have not ended",
@@ -111,6 +113,14 @@ QUERIES: list[tuple[tuple[str, ...], tuple[str, ...], str]] = [  # metric names,
         "SELECT s.name AS agent, s.semver AS version, m.key AS metric, m.value::text::float AS agent_scorecard FROM ("
         " SELECT DISTINCT ON (a.name) a.name, v.semver, c.report FROM scorecards c"
         f" {AGENT} ORDER BY a.name, c.created_at DESC) s, jsonb_each(s.report->'metrics') m WHERE jsonb_typeof(m.value)='number'",
+    ),
+    (
+        ("online_score", "online_samples"),
+        ("agent", "period"),
+        "WITH last AS (SELECT agent, max(day) AS day FROM online_scores GROUP BY agent)"
+        " SELECT s.agent, CASE WHEN s.day = l.day THEN 'latest' ELSE 'week_before' END AS period,"
+        " avg(s.points) AS online_score, count(*) AS online_samples FROM online_scores s JOIN last l USING (agent)"
+        " WHERE s.day > l.day - 8 GROUP BY 1,2",
     ),
     (
         ("reviews_pending",),

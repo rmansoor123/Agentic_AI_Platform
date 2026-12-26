@@ -164,6 +164,13 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://svc_finops:${DB_PW_FINOPS:?run make env}@postgres:5432/platform
       ALERT_KEY: ${ALERT_KEY:?run make env}
+      LANGFUSE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      S3_ENDPOINT: minio:9000
+      S3_ACCESS_KEY: platform
+      S3_SECRET_KEY: ${MINIO_PASSWORD:?run make env}
+      WORKER_KEY: ${SVC_KEY_WORKER}
     ports: ["127.0.0.1:${PORT_FINOPS:-18014}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -319,6 +326,7 @@ services:
       RUNTIME_URL: http://agent-runtime:8000
       AUDIT_URL: http://audit-service:8000
       FINOPS_URL: http://finops-service:8000
+      EVAL_URL: http://eval-service:8000
     ports: ["127.0.0.1:${PORT_CHANNEL:-18000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -401,6 +409,8 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       DATABASE_URL: postgresql://svc_eval:${DB_PW_EVAL:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
+      WORKER_KEY: ${SVC_KEY_WORKER}
       IDENTITY_URL: http://identity-service:8000
       REGISTRY_URL: http://registry-service:8000
       CHANNEL_URL: http://channel-gateway:8000
@@ -457,6 +467,8 @@ services:
       KAFKA_BROKERS: redpanda:9092
       TEMPORAL_ADDRESS: temporal:7233
       RUNTIME_URL: http://agent-runtime:8000
+      EVAL_URL: http://eval-service:8000
+      FINOPS_URL: http://finops-service:8000
     depends_on:
       temporal: {condition: service_healthy}
       redpanda: {condition: service_healthy}

@@ -5,7 +5,7 @@ import hmac
 import io
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from common.audit import note
@@ -18,6 +18,7 @@ from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header, Query, Response
 from pydantic import BaseModel
 
+from finops_service import jobs
 from finops_service.metrics import collect, render
 
 db: TenantDB
@@ -55,6 +56,22 @@ async def metrics() -> Response:
         async with db.tx(org) as conn:
             samples += await collect(conn, org)
     return Response(render(samples), media_type="text/plain; version=0.0.4")
+
+
+def scheduler(x_service_key: Annotated[str, Header()]) -> None:
+    if not hmac.compare_digest(x_service_key.encode(), env("WORKER_KEY").encode()):
+        raise PlatformError("FORBIDDEN", "only the scheduler starts this job")
+
+
+@app.post("/v1/jobs/export", dependencies=[Depends(scheduler)])
+async def export(day: date | None = None) -> dict[str, int]:
+    """Yesterday, unless a day is named."""
+    return await jobs.export(db, day or (datetime.now(UTC) - timedelta(days=1)).date())
+
+
+@app.post("/v1/jobs/retention", dependencies=[Depends(scheduler)])
+async def retention() -> dict[str, int]:
+    return await jobs.retention(db)
 
 
 class Alert(BaseModel):

@@ -424,6 +424,10 @@ PORTAL = [
     ("GET", r"verify", "AUDIT"),
     ("GET", r"incidents", "FINOPS"),
     ("GET", r"showback", "FINOPS"),
+    ("GET", r"experiments", "EVAL"),
+    ("POST", r"experiments(/exp_[0-9A-Z]{26}/finish)?", "EVAL"),
+    ("GET", r"candidates", "EVAL"),
+    ("POST", r"candidates/evr_[0-9A-Z]{26}", "EVAL"),
 ]
 
 

@@ -53,3 +53,19 @@ class AwaitEvent:
             retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=1)),
             schedule_to_close_timeout=timedelta(days=3),
         )
+
+
+@workflow.defn(name="DailyJob")
+class DailyJob:
+    """Asks one service to do its daily work. If that service is down, Temporal keeps trying for hours."""
+
+    @workflow.run
+    async def run(self, name: str) -> dict[str, int]:
+        done: dict[str, int] = await workflow.execute_activity(
+            "daily_job",
+            name,
+            start_to_close_timeout=timedelta(minutes=30),
+            retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=10)),
+            schedule_to_close_timeout=timedelta(hours=12),
+        )
+        return done

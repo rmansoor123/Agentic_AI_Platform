@@ -378,6 +378,99 @@
    "id": 5
   },
   {
+   "type": "timeseries",
+   "title": "Daily grade of real conversations, 0 to 100",
+   "description": "An alert is raised when the latest day is 3 points lower",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "w": 12,
+    "h": 8,
+    "x": 12,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#338ced"
+     },
+     "noValue": "none",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "latest day"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#338ced"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "week before"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#9c9c9c"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "min(platform_online_score{period=\"latest\",agent=~\"$agent\"})",
+     "legendFormat": "latest day",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    },
+    {
+     "refId": "B",
+     "expr": "min(platform_online_score{period=\"week_before\",agent=~\"$agent\"})",
+     "legendFormat": "week before",
+     "instant": false,
+     "range": true,
+     "format": "time_series"
+    }
+   ],
+   "id": 6
+  },
+  {
    "type": "table",
    "title": "Every score of the last release check",
    "description": "",
@@ -388,8 +481,8 @@
    "gridPos": {
     "w": 12,
     "h": 8,
-    "x": 12,
-    "y": 4
+    "x": 0,
+    "y": 12
    },
    "fieldConfig": {
     "defaults": {
@@ -446,7 +539,7 @@
      }
     }
    ],
-   "id": 6
+   "id": 7
   }
  ]
 }

@@ -9,3 +9,4 @@
 !apps
 **/__pycache__
 !deploy/db-access.yaml
+!deploy/retention.yaml

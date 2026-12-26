@@ -143,6 +143,11 @@ DASHBOARDS: dict[str, tuple[str, list[dict[str, Any]]]] = {
                 ],
                 w=12, colors={"helpful": BLUE, "not helpful": ORANGE},
             ),
+            panel(
+                "timeseries", "Daily grade of real conversations, 0 to 100",
+                [("latest day", f'min(platform_online_score{{period="latest",{AGENT}}})'), ("week before", f'min(platform_online_score{{period="week_before",{AGENT}}})')],
+                w=12, colors={"latest day": BLUE, "week before": "#9c9c9c"}, help_="An alert is raised when the latest day is 3 points lower",
+            ),
             panel("table", "Every score of the last release check", [("", f"platform_agent_scorecard{{{AGENT}}}")], w=12),
         ],
     ),

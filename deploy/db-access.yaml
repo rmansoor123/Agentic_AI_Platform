@@ -25,6 +25,7 @@ audit:
   kill_switches: S
   agent_identities: S
   scorecards: S
+  experiments: S
   agents: S
   agent_versions: S
   runs: S          # the rest is for the audit view, which shows one whole interaction
@@ -43,6 +44,17 @@ eval:
   eval_results: SI
   eval_gates: SIU
   retrieval_runs: SI
+  experiments: SIU
+  online_scores: SI
+  regression_candidates: SIU
+  agents: S
+  agent_versions: S
+  runs: S            # real conversations, for daily scoring and experiments
+  messages: S
+  feedback_events: S
+  tenant_keys: S
+  incidents: I
+  all_orgs(): X
   tool_call_records: S
   cost_records: S
   guardrail_events: S
@@ -58,8 +70,12 @@ finops:   # reads what the others recorded; the incident list is its own
   approval_requests: S
   kill_switches: S
   incidents: SIU
+  online_scores: S
   audit_events: I
+  eval_runs: S
+  eval_results: S
   all_orgs(): X
+  "purge_kind(text, text, int)": X
 memory:
   memories: SIUD
   memory_history: SI

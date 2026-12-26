@@ -25,7 +25,7 @@ def test_dashboards_and_rules_only_use_metrics_that_exist():
     used = set(re.findall(r"platform_(\w+)", " ".join(texts)))
     assert used <= counted
     names = [r["alert"] for g in yaml.safe_load(rules)["groups"] for r in g["rules"]]
-    assert len(names) == len(set(names)) == 7
+    assert len(names) == len(set(names)) == 8
 
 
 def test_every_panel_says_what_it_shows():

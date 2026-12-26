@@ -17,6 +17,13 @@ groups:
         for: 30s
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.agent }} {{ $labels.version }}: {{ $value | humanizePercentage }} of conversations ended in an error"}
+      - alert: QualityDropped
+        # Grades of real conversations, from 0 to 100, against the week before (EVAL-F08).
+        expr: |
+          platform_online_score{period="week_before"} - on (org, agent) platform_online_score{period="latest"} >= 3
+          and on (org, agent) platform_online_samples{period="latest"} >= 5
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.agent }}: the daily quality grade fell by {{ $value | printf \"%.1f\" }} points against the week before"}
   - name: cost
     rules:
       - alert: BudgetWarning

@@ -1,0 +1,12 @@
+# How long each kind of record is kept, in days (TRUST-F24). finops-service deletes what is older, every night.
+# The audit log and the records it covers (decisions, tool calls, approvals, safety checks) are not here: they are kept
+# for seven years (docs/spec.md, governance) and their inputs are masked. Memories have their own dates (MEM-F09).
+conversation_text: 365    # messages, summaries, and the question and answer of each run; the run itself stays, without text
+notifications: 365
+feedback: 730
+context_snapshots: 90     # the exact prompt of every model call
+run_checkpoints: 30       # saved working state of finished runs
+eval_results: 180
+online_scores: 730
+traces: 30                # Langfuse
+exports: 400              # daily Parquet files
