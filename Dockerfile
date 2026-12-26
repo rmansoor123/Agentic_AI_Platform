@@ -16,6 +16,7 @@ COPY migrations migrations
 COPY apps/demo-channels apps/demo-channels
 COPY packs packs
 COPY scripts scripts
+COPY deploy/db-access.yaml deploy/db-access.yaml
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/libs:/app/services/identity-service:/app/services/registry-service:/app/services/policy-service:/app/services/approval-service:/app/services/mcp-gateway:/app/services/guardrail-service:/app/services/model-gateway:/app/services/context-service:/app/services/agent-runtime:/app/services/channel-gateway:/app/services/eval-service:/app/services/knowledge-service:/app/services/memory-service:/app/services/workflow-worker:/app/services/audit-service:/app/packs/merchant PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN useradd --system app
 USER app

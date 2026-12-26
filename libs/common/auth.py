@@ -30,6 +30,11 @@ class Claims(BaseModel):
     actor: str | None = None  # agent identity acting for sub
     step_up_at: int = 0  # when the person last proved again who they are
     jti: str = ""
+
+    def recently_verified(self) -> bool:
+        """The person proved again who they are in the last five minutes (TRUST-F13)."""
+        return time.time() - self.step_up_at <= 300
+
     exp: int = 0
 
 

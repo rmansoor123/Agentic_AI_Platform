@@ -19,7 +19,6 @@ services:
       POSTGRES_USER: platform_owner
       POSTGRES_DB: platform
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run make env}
       LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?run make env}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -55,12 +54,28 @@ services:
     environment:
       OWNER_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
       TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make env}
+      TENANT_KEK: ${TENANT_KEK:?run make env}
+      DB_PW_IDENTITY: ${DB_PW_IDENTITY:?run make env}
+      DB_PW_REGISTRY: ${DB_PW_REGISTRY:?run make env}
+      DB_PW_POLICY: ${DB_PW_POLICY:?run make env}
+      DB_PW_APPROVAL: ${DB_PW_APPROVAL:?run make env}
+      DB_PW_AUDIT: ${DB_PW_AUDIT:?run make env}
+      DB_PW_GUARDRAIL: ${DB_PW_GUARDRAIL:?run make env}
+      DB_PW_MODEL: ${DB_PW_MODEL:?run make env}
+      DB_PW_CONTEXT: ${DB_PW_CONTEXT:?run make env}
+      DB_PW_RUNTIME: ${DB_PW_RUNTIME:?run make env}
+      DB_PW_CHANNEL: ${DB_PW_CHANNEL:?run make env}
+      DB_PW_EVAL: ${DB_PW_EVAL:?run make env}
+      DB_PW_MEMORY: ${DB_PW_MEMORY:?run make env}
+      DB_PW_KNOWLEDGE: ${DB_PW_KNOWLEDGE:?run make env}
+      DB_PW_MCP: ${DB_PW_MCP:?run make env}
+      DB_PW_MOCK: ${DB_PW_MOCK:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
     command: ["uvicorn", "identity_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_identity:${DB_PW_IDENTITY:?run make env}@postgres:5432/platform
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?run make env}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?run make env}
       AUTH_DEV_MODE: ${AUTH_DEV_MODE:-false}
@@ -93,7 +108,7 @@ services:
       IDENTITY_URL: http://identity-service:8000
       KAFKA_BROKERS: redpanda:9092
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_registry:${DB_PW_REGISTRY:?run make env}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_REGISTRY:-18002}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -105,7 +120,7 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_policy:${DB_PW_POLICY:?run make env}@postgres:5432/platform
       OPA_URL: http://opa:8181
     ports: ["127.0.0.1:${PORT_POLICY:-18003}:8000"]
     depends_on:
@@ -119,7 +134,7 @@ services:
       REGISTRY_URL: http://registry-service:8000
       KAFKA_BROKERS: redpanda:9092
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_approval:${DB_PW_APPROVAL:?run make env}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_APPROVAL:-18004}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -131,7 +146,7 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_audit:${DB_PW_AUDIT:?run make env}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_AUDIT:-18013}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -143,7 +158,7 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_guardrail:${DB_PW_GUARDRAIL:?run make env}@postgres:5432/platform
     ports: ["127.0.0.1:${PORT_GUARDRAIL:-18006}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -171,7 +186,7 @@ services:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       POLICY_URL: http://policy-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_model:${DB_PW_MODEL:?run make env}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
@@ -189,7 +204,8 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_context:${DB_PW_CONTEXT:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
       REGISTRY_URL: http://registry-service:8000
       MODEL_URL: http://model-gateway:8000
       MEMORY_URL: http://memory-service:8000
@@ -204,7 +220,8 @@ services:
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_runtime:${DB_PW_RUNTIME:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
       REDIS_URL: redis://redis:6379/0
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
@@ -233,7 +250,8 @@ services:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       SERVICE_KEY: ${SVC_KEY_CHANNEL}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_channel:${DB_PW_CHANNEL:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
       REDIS_URL: redis://redis:6379/0
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
@@ -256,7 +274,11 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     entrypoint: ["sh", "-c", "mkdir -p /data/langfuse && exec minio server /data"]
-    environment: {MINIO_ROOT_USER: platform, MINIO_ROOT_PASSWORD: "${MINIO_PASSWORD:?run make env}"}
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?run make env}
+      MINIO_KMS_SECRET_KEY: platform:${MINIO_KMS_KEY:?run make env}   # everything stored is encrypted (TRUST-F23)
+      MINIO_KMS_AUTO_ENCRYPTION: "on"
     volumes: ["miniodata:/data"]
     healthcheck: {test: ["CMD", "mc", "ready", "local"], interval: 3s, retries: 30}
   langfuse-web: &langfuse
@@ -317,7 +339,7 @@ services:
     networks: [default, tools]   # tools: only to create eval merchants in the mock API
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_eval:${DB_PW_EVAL:?run make env}@postgres:5432/platform
       IDENTITY_URL: http://identity-service:8000
       REGISTRY_URL: http://registry-service:8000
       CHANNEL_URL: http://channel-gateway:8000
@@ -377,7 +399,8 @@ services:
       POLICY_URL: http://policy-service:8000
       SERVICE_KEY: ${SVC_KEY_MEMORY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_memory:${DB_PW_MEMORY:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
       KAFKA_BROKERS: redpanda:9092
       IDENTITY_URL: http://identity-service:8000
       REGISTRY_URL: http://registry-service:8000
@@ -396,7 +419,7 @@ services:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       POLICY_URL: http://policy-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_knowledge:${DB_PW_KNOWLEDGE:?run make env}@postgres:5432/platform
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
       MODEL_URL: http://model-gateway:8000
@@ -418,7 +441,7 @@ services:
       SERVICE_KEY: ${SVC_KEY_MCP}
       IDENTITY_URL: http://identity-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_mcp:${DB_PW_MCP:?run make env}@postgres:5432/platform
       REDIS_URL: redis://redis:6379/0
       REGISTRY_URL: http://registry-service:8000
       GUARDRAIL_URL: http://guardrail-service:8000
@@ -437,7 +460,7 @@ services:
       KAFKA_BROKERS: redpanda:9092
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      DATABASE_URL: postgresql://platform_app:${APP_DB_PASSWORD}@postgres:5432/platform
+      DATABASE_URL: postgresql://svc_mock:${DB_PW_MOCK:?run make env}@postgres:5432/platform
     networks: [tools]
     depends_on:
       migrate: {condition: service_completed_successfully}

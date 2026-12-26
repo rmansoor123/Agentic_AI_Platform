@@ -14,6 +14,7 @@ from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB, owned_session
+from common.vault import seal, unseal_rows
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -92,7 +93,7 @@ async def history(claims: Claims, session_id: str) -> list[dict[str, Any]]:
             "SELECT role, content FROM messages WHERE session_id=$1 ORDER BY created_at DESC, message_id DESC LIMIT 6",
             session_id,
         )
-    return [dict(r) for r in reversed(rows)]
+        return await unseal_rows(conn, reversed(rows), "content")
 
 
 class MessageIn(BaseModel):
@@ -170,7 +171,7 @@ async def message(body: MessageIn, claims: User, authorization: Auth) -> dict[st
                 new_id("msg"),
                 session_id,
                 trace_id,
-                text,
+                await seal(conn, claims.org_id, claims.subtenant_id, text),
             )
         run = await services.call(
             "POST",
@@ -263,7 +264,7 @@ async def feedback(body: Feedback, claims: User, authorization: Auth) -> dict[st
             body.trace_id,
             claims.sub,
             body.type,
-            checked["content"]["text"],
+            await seal(conn, claims.org_id, claims.subtenant_id, checked["content"]["text"]),
         )
     return {"event_id": event_id}
 
@@ -306,7 +307,8 @@ async def notify(
         await conn.execute(
             "INSERT INTO notifications (org_id, notification_id, subtenant_id, user_id, channel, body, run_id, idempotency_key)"
             " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (org_id, run_id, idempotency_key) DO NOTHING",
-            claims.org_id, new_id("ntf"), claims.subtenant_id, claims.sub, body.channel, body.body, body.run_id, body.idempotency_key,
+            claims.org_id, new_id("ntf"), claims.subtenant_id, claims.sub, body.channel,
+            await seal(conn, claims.org_id, claims.subtenant_id, body.body), body.run_id, body.idempotency_key,
         )  # fmt: skip
     return {"status": "sent"}
 
@@ -320,7 +322,7 @@ async def inbox(claims: User) -> list[dict[str, Any]]:
             claims.sub,
             claims.subtenant_id,
         )
-    return [dict(r) for r in rows]
+        return await unseal_rows(conn, rows, "body")
 
 
 @app.get("/v1/reviews/{queue}")

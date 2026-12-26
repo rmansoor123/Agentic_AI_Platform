@@ -1,0 +1,42 @@
+# Which service may do what in the database (XC-SEC-03). scripts/migrate.py applies this file on every start and takes
+# away everything else. A pack lists its own tables in packs/<name>/db-access.yaml.
+# S select, I insert, U update, D delete. Row-level security applies to every login on top of this.
+identity: {users: S, agent_versions: S, agent_identities: SIU, tool_grants: S, runs: S, tenant_keys: SU, audit_events: I}
+registry:
+  organizations: S
+  agents: SIU
+  agent_versions: SI
+  agent_identities: S
+  tools: SIU
+  tool_grants: SI
+  kill_switches: SIU
+  model_catalog: S
+policy: {policy_decisions: SI}
+approval: {approval_requests: SIU}
+audit:
+  audit_log: S
+  audit_events: SI
+  policy_decisions: S
+  tool_call_records: S
+  approval_requests: S
+  guardrail_events: S
+  kill_switches: S
+  agent_identities: S
+guardrail: {guardrail_events: I}
+model: {cost_records: SI, model_catalog: S}
+context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}
+runtime: {runs: SIU, messages: SI, sessions: S, tenant_keys: SI, checkpoints.*: SIUD, stale_runs(): X}
+channel: {sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
+eval: {eval_runs: SIU, eval_results: SI, tool_call_records: S, cost_records: S}
+memory:
+  memories: SIUD
+  memory_history: SI
+  memory_jobs: SIU
+  forget_requests: SIU
+  messages: S
+  runs: S
+  tenant_keys: SI
+  audit_events: I
+  purge_expired(): X
+knowledge: {collections: SIU, documents: SIU, chunks: SID}
+mcp: {tool_call_records: SI, limit_resets: S}

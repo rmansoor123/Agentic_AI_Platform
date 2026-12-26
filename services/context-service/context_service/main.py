@@ -13,6 +13,7 @@ from common.ids import new_id
 from common.pack import vocabulary
 from common.service import create_app
 from common.tenancy import TenantDB, UniqueViolation, owned_session
+from common.vault import seal_json, unseal_json
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from telemetry.setup import span
@@ -108,7 +109,7 @@ async def assemble_context(
         hints = definition["models"]["router"] | {"run_id": body.run_id, "trace_id": body.trace_id}
         after = recipe.get("compression", {}).get("history_summary_after_turns", 10)
         summary, history = await compress(
-            db, services, token, claims.org_id, body.session_id, body.history, after, hints
+            db, services, token, claims, body.session_id, body.history, after, hints
         )
         try:
             messages, sections, trimmed = assemble(
@@ -144,7 +145,7 @@ async def assemble_context(
                 body.step,
                 claims.actor,
                 claims.subtenant_id,
-                json.dumps(messages),
+                await seal_json(conn, claims.org_id, claims.subtenant_id, messages),
                 json.dumps(sections),
             )
     return {
@@ -169,9 +170,11 @@ async def snapshots(trace_id: str, claims: Caller, step: str | None = None) -> l
             trace_id,
             step,
         )
-    return [
-        dict(r) | {"messages": json.loads(r["messages"]), "sections": json.loads(r["sections"])} for r in rows
-    ]
+        return [
+            dict(r)
+            | {"messages": await unseal_json(conn, r["messages"]), "sections": json.loads(r["sections"])}
+            for r in rows
+        ]
 
 
 class PromptIn(BaseModel):

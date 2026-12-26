@@ -6,13 +6,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
+from common.audit import note
 from common.auth import DEFAULT_TTL_S, TOOL_TTL_S, Claims, require_claims, sign, tool_scope
 from common.config import env
 from common.errors import PlatformError
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 db: TenantDB
 
@@ -132,6 +133,31 @@ async def revoke_identity(version_id: str, claims: Caller) -> dict[str, str]:
     if not done:
         raise PlatformError("NOT_FOUND", "no such identity")
     return {"version_id": version_id, "status": "revoked"}
+
+
+class DestroyKey(BaseModel):
+    subtenant_id: str = Field(min_length=1)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/v1/tenant-keys:destroy")
+async def destroy_key(body: DestroyKey, claims: Caller) -> dict[str, str]:
+    """For a merchant who leaves. Their stored text becomes unreadable at once, and nothing can undo it (MEM-F09)."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    if not claims.recently_verified():
+        raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to delete a merchant's data")
+    async with db.tx(claims.org_id) as conn:
+        key_id = await conn.fetchval(
+            "UPDATE tenant_keys SET wrapped=NULL, destroyed_at=now(), destroyed_by=$2, updated_at=now()"
+            " WHERE subtenant_id=$1 AND destroyed_at IS NULL RETURNING key_id",
+            body.subtenant_id,
+            claims.sub,
+        )
+        if key_id is None:
+            raise PlatformError("NOT_FOUND", "this merchant has no key to destroy")
+        await note(conn, claims, "tenant_key.destroyed", body.model_dump() | {"key_id": key_id})
+    return {"key_id": key_id, "status": "destroyed"}
 
 
 class ExchangeRequest(BaseModel):

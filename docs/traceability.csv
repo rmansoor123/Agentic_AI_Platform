@@ -32,8 +32,8 @@ MEM-F04,P0,M2,tested,tests/integration/test_memory.py::test_changed_fact_updates
 MEM-F05,P0,M2,tested,tests/integration/test_memory.py::test_second_visit_remembers_the_first tests/unit/test_memory_rules.py::test_sensitive_and_authority_claims_are_refused
 MEM-F06,P1,M2,tested,tests/unit/test_memory_rules.py::test_system_of_record_facts_are_refused
 MEM-F07,P0,M2,tested,tests/unit/test_memory_rules.py::test_ranking_uses_similarity_age_and_importance
-MEM-F08,P0,M3,not-started,
-MEM-F09,P1,M3,not-started,
+MEM-F08,P0,M3,tested,tests/integration/test_zz_data.py::test_an_agent_reads_only_the_memory_types_in_its_definition
+MEM-F09,P1,M3,tested,tests/integration/test_zz_data.py::test_forgetting_a_person_also_stops_what_is_still_being_learned tests/integration/test_zz_data.py::test_expired_memories_are_deleted_and_others_kept tests/integration/test_zz_data.py::test_destroying_a_merchants_key_makes_their_data_unreadable
 MEM-F10,P2,M5,not-started,
 MEM-F11,P2,M6,not-started,
 MEM-N01,P1,M9,not-started,
@@ -92,9 +92,9 @@ TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_bakery.p
 TRUST-F12,P1,M7,not-started,
 TRUST-F13,P2,M3,tested,tests/integration/test_decisions.py::test_step_up_is_needed_where_the_definition_asks
 TRUST-F20,P0,M3,tested,tests/unit/test_guardrails.py::test_every_field_in_the_pack_has_a_data_class
-TRUST-F21,P0,M3,not-started,
+TRUST-F21,P0,M3,tested,tests/integration/test_zz_data.py::test_made_up_private_numbers_are_in_no_store
 TRUST-F22,P0,M3,tested,tests/integration/test_injection.py::test_the_agent_sees_neither_internal_fields_nor_bank_numbers
-TRUST-F23,P1,"M3, M9",not-started,
+TRUST-F23,P1,"M3, M9",tested,tests/integration/test_zz_data.py::test_destroying_a_merchants_key_makes_their_data_unreadable tests/unit/test_vault.py::test_each_merchant_has_its_own_key_and_a_destroyed_one_opens_nothing tests/unit/test_vault.py::test_ports_are_local_and_storage_is_encrypted
 TRUST-F24,P1,M5,not-started,
 TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_deleting_a_record_is_detected tests/integration/test_decisions.py::test_one_trace_shows_the_whole_story
 TRUST-F26,P0,M5,not-started,
@@ -175,9 +175,9 @@ OPS-F02,P0,M1,tested,tests/integration/test_tools.py::test_registry_rules
 OPS-F03,P2,M5,not-started,
 OPS-F04,P1,M5,not-started,
 OPS-F05,P2,M10,not-started,
-XC-SEC-01,P0,M3,not-started,
+XC-SEC-01,P0,M3,tested,tests/integration/test_zz_data.py::test_made_up_private_numbers_are_in_no_store tests/integration/test_zz_data.py::test_the_scan_finds_a_number_hidden_inside_sealed_text tests/unit/test_vault.py::test_the_scan_recognizes_each_number_however_it_is_written
 XC-SEC-02,P0,M3,tested,tests/integration/test_injection.py::test_a_message_that_is_only_an_attack_is_refused tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_injection.py::test_instructions_hidden_in_a_tool_result_are_removed tests/unit/test_guardrails.py::test_attacks_are_stopped_at_every_door
-XC-SEC-03,P1,M3,tested,tests/integration/test_trust.py::test_each_service_key_opens_only_its_own_doors
+XC-SEC-03,P1,M3,tested,tests/integration/test_trust.py::test_each_service_key_opens_only_its_own_doors tests/integration/test_zz_data.py::test_each_login_has_exactly_the_documented_rights tests/integration/test_zz_data.py::test_a_stolen_login_opens_only_its_own_tables tests/unit/test_vault.py::test_every_service_has_its_own_login
 XC-SEC-04,P1,M9,not-started,
 XC-SEC-05,P0,M0,tested,tests/integration/test_m0.py::test_secret_scan_blocks_a_committed_secret
 XC-SEC-06,P1,M0,tested,tests/unit/test_common.py::test_ci_scans_dependencies_and_containers

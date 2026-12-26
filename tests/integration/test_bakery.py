@@ -8,6 +8,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from common.vault import SEALED, unseal
 
 from tests.integration.test_tools import PG, agent_token, post, url, user_token
 
@@ -25,6 +26,17 @@ async def owner():
     )
     yield c
     await c.close()
+
+
+async def stored(db, query, *args):
+    """The first column of each row as text, with sealed parts opened."""
+    out = []
+    for row in await db.fetch(query, *args):
+        text = str(row[0])
+        for m in SEALED.finditer(text):
+            text = text.replace(m[0], (await unseal(db, [m[0]]))[0])
+        out.append(text)
+    return out
 
 
 async def talk(text, *, user="usr_maria", answer="approved", session=None):
@@ -100,15 +112,16 @@ async def test_maria_end_to_end(owner):
     assert tools.index("get_deposit_status") < tools.index("create_risk_case")
     # The bank number is nowhere: not in messages, runs, snapshots, records or the stream.
     for table in ("messages", "runs", "context_snapshots", "tool_call_records", "guardrail_events"):
-        assert (
-            await owner.fetchval(f"SELECT count(*) FROM {table} t WHERE t::text LIKE '%000123456789%'") == 0
-        ), table
+        rows = await stored(owner, f"SELECT t::text FROM {table} t")
+        assert rows and "000123456789" not in "".join(rows), table
     assert "000123456789" not in json.dumps(events)
     # Isolation in practice: the device steps never saw deposit data.
-    rows = await owner.fetch(
-        "SELECT messages FROM context_snapshots WHERE trace_id=$1 AND step LIKE 'device%'", ids["trace_id"]
+    rows = await stored(
+        owner,
+        "SELECT messages FROM context_snapshots WHERE trace_id=$1 AND step LIKE 'device%'",
+        ids["trace_id"],
     )
-    assert rows and not any("HELD" in r["messages"] for r in rows)
+    assert rows and not any("HELD" in r for r in rows)
     r = await post(
         CHANNEL, "/v1/feedback", await user_token(), trace_id=ids["trace_id"], type="thumbs", value="up"
     )
@@ -135,10 +148,8 @@ async def test_feedback_is_stored_with_the_trace(owner):
         type="correction",
         value="acct 000123456789",
     )
-    assert (
-        await owner.fetchval("SELECT value FROM feedback_events WHERE trace_id=$1", ids["trace_id"])
-        == "acct [ACCOUNT]"
-    )
+    sql = "SELECT value FROM feedback_events WHERE trace_id=$1"
+    assert await stored(owner, sql, ids["trace_id"]) == ["acct [ACCOUNT]"]
 
 
 async def test_declining_changes_nothing(owner):

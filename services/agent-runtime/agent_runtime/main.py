@@ -18,6 +18,7 @@ from common.events import Publisher
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB, owned_session
+from common.vault import seal, seal_json, unseal_json, unseal_rows
 from common.waits import Wait, start_wait
 from fastapi import Depends, FastAPI, Header
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -111,7 +112,7 @@ async def load_history(run: dict[str, Any]) -> list[dict[str, Any]]:
             run["created_at"],
             HISTORY_MESSAGES,
         )
-    return [dict(r) for r in reversed(rows)]
+        return await unseal_rows(conn, reversed(rows), "content")
 
 
 async def keep_lease(org_id: str, run_id: str) -> None:
@@ -157,7 +158,8 @@ async def execute(
     start: Any,
 ) -> None:
     history = await load_history(run)
-    envelope = Envelope.model_validate_json(run["envelope"])
+    async with db.tx(claims.org_id) as conn:
+        envelope = Envelope.model_validate(await unseal_json(conn, run["envelope"]))
     attempts: list[dict[str, Any]] = json.loads(run["attempts"])
     stream = f"stream:{envelope.org_id}:{envelope.session_id}"
 
@@ -194,13 +196,14 @@ async def execute(
         """Deliver the answer. With waiting_for the run stays open and may deliver one more, later."""
         async with db.tx(claims.org_id) as conn:
             # One transaction, and only from "running": a run is answered exactly once.
+            sealed = await seal(conn, claims.org_id, run["subtenant_id"], answer)
             mine = await conn.fetchval(
                 "UPDATE runs SET status=$2, outcome=$3, answer=$4, error=$5, attempts=$6, waiting_for=$7,"
                 " lease_until=NULL, updated_at=now() WHERE run_id=$1 AND status='running' RETURNING run_id",
                 run["run_id"],
                 "waiting" if waiting_for else "failed" if outcome == "failed" else "done",
                 outcome,
-                answer,
+                sealed,
                 error,
                 json.dumps(attempts),
                 waiting_for,
@@ -213,7 +216,7 @@ async def execute(
                 new_id("msg"),
                 envelope.session_id,
                 envelope.trace_id,
-                answer,
+                sealed,
             )
         later = run["outcome"] is not None  # the user already got an answer to this run
         if later:
@@ -398,7 +401,7 @@ async def start_run(body: StartRun, claims: Agent, authorization: Auth) -> dict[
                 claims.sub,
                 claims.actor,
                 e.trace_id,
-                e.model_dump_json(),
+                await seal_json(conn, claims.org_id, e.subtenant_id, e.model_dump(mode="json")),
                 LEASE_S,
             )
         )
@@ -480,6 +483,7 @@ async def get_run(run_id: str, claims: Annotated[Claims, Depends(require_claims)
             claims.sub,
             claims.subtenant_id,
         )
-    if row is None:
-        raise PlatformError("NOT_FOUND", "no such run")
-    return dict(row) | {"attempts": json.loads(row["attempts"])}
+        if row is None:
+            raise PlatformError("NOT_FOUND", "no such run")
+        [out] = await unseal_rows(conn, [row], "answer")
+    return out | {"attempts": json.loads(row["attempts"])}

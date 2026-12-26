@@ -32,7 +32,7 @@ async def owner():
 
 @pytest.mark.req("XC-TEN-01")
 async def test_database_itself_isolates_tenants(owner):
-    app = await asyncpg.connect(f"postgresql://platform_app:{os.environ['APP_DB_PASSWORD']}@{PG}")
+    app = await asyncpg.connect(f"postgresql://svc_mock:{os.environ['DB_PW_MOCK']}@{PG}")
     with pytest.raises(asyncpg.PostgresError, match="app.org_id"):
         await app.fetch("SELECT * FROM users")
     async with app.transaction():

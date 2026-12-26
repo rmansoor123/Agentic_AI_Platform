@@ -1,7 +1,6 @@
 """Confirmations answered by the user, and approvals decided by a reviewer from a queue (TRUST-F11)."""
 
 import json
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
@@ -20,7 +19,6 @@ from pydantic import BaseModel, Field
 db: TenantDB
 services: Services
 events: Publisher
-STEP_UP_S = 300
 
 
 @asynccontextmanager
@@ -160,7 +158,7 @@ async def decide(request_id: str, body: DecideRequest, claims: Caller) -> dict[s
         repeat = mine and r["type"] == "approve" and r["status"] == body.decision
         if not repeat and (not mine or r["status"] != "pending" or not r["live"]):
             raise PlatformError("NOT_FOUND", "no pending request to decide")
-        if r["step_up"] and body.decision == "approved" and time.time() - claims.step_up_at > STEP_UP_S:
+        if r["step_up"] and body.decision == "approved" and not claims.recently_verified():
             raise PlatformError("STEP_UP_REQUIRED", "confirm your identity again to approve this")
         if not repeat:
             await conn.execute(

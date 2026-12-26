@@ -12,6 +12,23 @@ path = Path(sys.argv[1] if len(sys.argv) > 1 else ".env")
 key = Ed25519PrivateKey.generate()
 b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
 public, secret = "pk-lf-" + secrets.token_hex(16), "sk-lf-" + secrets.token_hex(16)
+DATABASE_LOGINS = (
+    "IDENTITY",
+    "REGISTRY",
+    "POLICY",
+    "APPROVAL",
+    "AUDIT",
+    "GUARDRAIL",
+    "MODEL",
+    "CONTEXT",
+    "RUNTIME",
+    "CHANNEL",
+    "EVAL",
+    "MEMORY",
+    "KNOWLEDGE",
+    "MCP",
+    "MOCK",
+)
 lines = {
     "LANGFUSE_PUBLIC_KEY": public,
     "LANGFUSE_SECRET_KEY": secret,
@@ -24,7 +41,9 @@ lines = {
     },
     "TEMPORAL_DB_PASSWORD": secrets.token_hex(24),
     "POSTGRES_PASSWORD": secrets.token_hex(24),
-    "APP_DB_PASSWORD": secrets.token_hex(24),
+    **{f"DB_PW_{n}": secrets.token_hex(24) for n in DATABASE_LOGINS},
+    "TENANT_KEK": secrets.token_hex(32),
+    "MINIO_KMS_KEY": b64(secrets.token_bytes(32)),
     "JWT_PRIVATE_KEY": b64(key.private_bytes_raw()),
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
     "LITELLM_MASTER_KEY": "sk-" + secrets.token_hex(24),

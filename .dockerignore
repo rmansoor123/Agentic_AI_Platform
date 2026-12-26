@@ -8,3 +8,4 @@
 !packs
 !apps
 **/__pycache__
+!deploy/db-access.yaml

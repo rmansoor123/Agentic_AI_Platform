@@ -5,9 +5,11 @@ import json
 import re
 from typing import Any
 
+from common.auth import Claims
 from common.clients import Services
 from common.errors import PlatformError
 from common.pack import glossary, vocabulary
+from common.vault import seal, unseal_rows
 
 KEEP_TURNS = 3
 SUMMARIZE = """Summarize a support conversation for a colleague who takes over, in at most 120 words. Keep facts, decisions, open
@@ -103,7 +105,7 @@ async def compress(
     db: Any,
     services: Services,
     token: str,
-    org: str,
+    claims: Claims,
     session_id: str | None,
     history: list[dict[str, Any]],
     after: int,
@@ -114,10 +116,12 @@ async def compress(
     if len(starts) <= after or not session_id:
         return "", history
     cut = starts[-KEEP_TURNS]
-    async with db.tx(org) as conn:
+    async with db.tx(claims.org_id) as conn:
         row = await conn.fetchrow(
             "SELECT upto, summary FROM session_summaries WHERE session_id=$1", session_id
         )
+        if row:
+            [row] = await unseal_rows(conn, [row], "summary")
     done, summary = (row["upto"], row["summary"]) if row and row["upto"] <= cut else (0, "")
     if done < cut:
         turns = "\n".join(f"{m['role']}: {m['content']}" for m in history[done:cut])
@@ -132,10 +136,10 @@ async def compress(
             summary = str(json.loads(out["choices"][0]["message"]["content"])["summary"])
         except (PlatformError, ValueError, KeyError, TypeError):
             return summary, history  # the history budget still applies
-        async with db.tx(org) as conn:
+        async with db.tx(claims.org_id) as conn:
             await conn.execute(
                 "INSERT INTO session_summaries (org_id, session_id, upto, summary) VALUES ($1,$2,$3,$4)"
                 " ON CONFLICT (org_id, session_id) DO UPDATE SET upto=$3, summary=$4, updated_at=now()",
-                org, session_id, cut, summary,
+                claims.org_id, session_id, cut, await seal(conn, claims.org_id, claims.subtenant_id, summary),
             )  # fmt: skip
     return summary, history[cut:]
