@@ -209,4 +209,12 @@ tests failed while the OpenAI account was out of credits (error 429). It has to 
 - Daily grades come from judges that no person has calibrated, so read the trend, not the level.
 - Still open from before: development sign-in, no TLS until M9, CI never run on GitHub.
 
-Next: M6. Not started; CLAUDE.md says to ask the owner first.
+## M6 Developer platform: in progress, approved by the owner 2026-12-26
+
+| Slice | Requirements | State |
+| --- | --- | --- |
+| Definition schema, safety rules, `make validate` | DEV-F01, F02 | Built; own live tests pass |
+
+Not yet verified: OpenAI refuses calls since 2026-12-26 because the account has no credits. Live tests that need gpt-4o-mini or
+embeddings fail until then (for this slice: 2 of 10 in test_trust.py, both traced to that refusal). The full integration run is
+due for M5 and for every M6 slice as soon as credits are back.

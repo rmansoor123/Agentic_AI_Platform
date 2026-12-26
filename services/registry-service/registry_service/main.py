@@ -118,6 +118,21 @@ async def put_tool(t: ToolIn, claims: Admin) -> dict[str, str]:
     return {"name": t.name}
 
 
+@app.get("/v1/tools")
+async def tools(claims: Admin) -> list[dict[str, Any]]:
+    """The tool catalog, with the agents in service that use each tool."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT t.name, t.description, t.risk_tier, t.owner_team, t.server_url, t.input_schema, t.field_classes,"
+            " t.updated_at, coalesce(u.agents, '{}') AS used_by FROM tools t LEFT JOIN ("
+            "   SELECT g.org_id, g.tool_name, array_agg(DISTINCT a.name ORDER BY a.name) AS agents FROM tool_grants g"
+            "   JOIN agent_versions v USING (org_id, version_id) JOIN agents a USING (org_id, agent_id)"
+            "   WHERE v.stage='live' OR v.canary_percent>0 GROUP BY 1, 2"
+            " ) u ON (u.org_id, u.tool_name) = (t.org_id, t.name) ORDER BY t.name"
+        )
+    return [dict(r) | {k: json.loads(r[k]) for k in ("input_schema", "field_classes")} for r in rows]
+
+
 @app.post("/v1/agents/versions", status_code=201)
 async def register(body: VersionIn, claims: Admin, authorization: Auth) -> dict[str, Any]:
     """Register an agent version and give it its own identity. Versions are immutable; repeating one is a no-op."""

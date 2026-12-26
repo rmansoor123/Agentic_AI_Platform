@@ -407,6 +407,17 @@ async def put_dataset(body: DatasetIn, claims: Admin) -> dict[str, Any]:
     return {"dataset": f"{body.name}@v{body.version}", "cases": len(body.cases), "sha256": sha}
 
 
+@app.get("/v1/datasets")
+async def datasets(claims: Admin) -> list[dict[str, Any]]:
+    """Every dataset version, without its cases."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT name || '@v' || version AS dataset, kind, jsonb_array_length(cases) AS cases, created_at"
+            " FROM eval_datasets ORDER BY name, version"
+        )
+    return [dict(r) for r in rows]
+
+
 async def load_dataset(org: str, ref: str) -> tuple[str, list[Case]]:
     name, rows = await rows_of(org, ref)
     if "question" in rows[0]:

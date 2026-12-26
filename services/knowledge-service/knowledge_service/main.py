@@ -83,6 +83,19 @@ async def put_collection(c: CollectionIn, claims: Admin) -> dict[str, str]:
     return {"name": c.name}
 
 
+@app.get("/v1/collections")
+async def collections(claims: Admin) -> list[dict[str, Any]]:
+    """The knowledge catalog: who owns each collection, how much is in it and how fresh it is."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT c.name, c.sensitivity, c.owner_team, c.active_version AS embedding_version,"
+            " count(d.doc_id) FILTER (WHERE d.status='current') AS documents, max(d.updated_at) AS last_updated"
+            " FROM collections c LEFT JOIN documents d ON (d.org_id, d.collection) = (c.org_id, c.name)"
+            " GROUP BY c.org_id, c.name ORDER BY c.name"
+        )
+    return [dict(r) for r in rows]
+
+
 async def index(
     conn: Any, org: str, collection: str, doc_id: str, title: str, content: str, version: int, token: str
 ) -> int:

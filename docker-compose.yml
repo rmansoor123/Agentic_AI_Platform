@@ -176,6 +176,20 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  provisioning-service:
+    <<: *service
+    command: ["uvicorn", "provisioning_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      REGISTRY_URL: http://registry-service:8000
+      POLICY_URL: http://policy-service:8000
+      CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+      MODEL_URL: http://model-gateway:8000
+      EVAL_URL: http://eval-service:8000
+    ports: ["127.0.0.1:${PORT_PROVISIONING:-18017}:8000"]
+    healthcheck: *health
   prometheus:
     image: prom/prometheus:v3.1.0
     restart: unless-stopped

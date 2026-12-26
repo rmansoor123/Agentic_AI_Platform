@@ -177,6 +177,18 @@ async def snapshots(trace_id: str, claims: Caller, step: str | None = None) -> l
         ]
 
 
+@app.get("/v1/prompts")
+async def prompts(claims: Caller) -> list[dict[str, Any]]:
+    """Every prompt version, without its text."""
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT name || '@' || version AS prompt, status, created_at FROM prompts ORDER BY name, created_at"
+        )
+    return [dict(r) for r in rows]
+
+
 class PromptIn(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9-]+$")
     version: str = Field(pattern=r"^\d+(\.\d+)?$")

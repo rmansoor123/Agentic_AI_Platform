@@ -92,6 +92,27 @@ async def decide(
     return decision
 
 
+class DefinitionCheck(BaseModel):
+    definition: dict[str, Any]
+    tool_tiers: dict[str, str]
+
+
+@app.post("/v1/definitions:check")
+async def check_definition(
+    body: DefinitionCheck, claims: Annotated[Claims, Depends(require_claims)]
+) -> dict[str, Any]:
+    """The safety rules an agent definition must meet before anyone can apply it (DEV-F02)."""
+    if claims.actor:
+        raise PlatformError("FORBIDDEN", "agents do not define agents")
+    try:
+        r = await opa.post("/v1/data/platform/definitions/decision", json={"input": body.model_dump()})
+        r.raise_for_status()
+        result: dict[str, Any] = r.json()["result"]
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        raise PlatformError("UNAVAILABLE", "no policy decision available") from exc
+    return result
+
+
 # A trial policy runs inside the live policy engine, so it may compute but not reach out or look around.
 FORBIDDEN = re.compile(r"\b(http\.send|net\.|opa\.|rego\.(parse|metadata)|data\.)")
 
