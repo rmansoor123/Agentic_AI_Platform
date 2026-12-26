@@ -30,6 +30,7 @@ DATABASE_LOGINS = (
     "MOCK",
     "SANDBOX",
     "FINOPS",
+    "PROVISIONING",
 )
 lines = {
     "LANGFUSE_PUBLIC_KEY": public,

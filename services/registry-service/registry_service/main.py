@@ -155,6 +155,14 @@ ADOPT = (
 )
 
 
+def granted(definition: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each tool of a definition with its limits. An entry is a name, or a name with limits."""
+    return {
+        next(iter(t)) if isinstance(t, dict) else t: (next(iter(t.values())) if isinstance(t, dict) else {})
+        for t in definition.get("tools", [])
+    }
+
+
 async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
     try:
         meta = Metadata.model_validate(body.definition.get("metadata"))
@@ -165,10 +173,7 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
         ) from exc
     if meta.org_id != claims.org_id:
         raise PlatformError("FORBIDDEN", "definition belongs to another organization")
-    wanted: dict[str, dict[str, Any]] = {
-        next(iter(t)) if isinstance(t, dict) else t: (next(iter(t.values())) if isinstance(t, dict) else {})
-        for t in body.definition.get("tools", [])
-    }
+    wanted = granted(body.definition)
     async with db.tx(claims.org_id) as conn:
         agent_id = await conn.fetchval(
             "INSERT INTO agents (org_id, agent_id, name, owner_team, accountable_user, cost_center, risk_tier)"
@@ -456,6 +461,67 @@ async def set_status(name: str, body: NewStatus, claims: Admin, authorization: A
             await services.call("POST", "IDENTITY", f"/v1/agent-identities/{version_id}:revoke", token)
     await announce(claims, f"status.{body.status}", name)
     return {"name": name, "status": body.status, "versions": len(every)}
+
+
+class Reconcile(BaseModel):
+    version_id: str | None = None  # every version that serves somebody if left out
+
+
+@app.post("/v1/grants:reconcile")
+async def reconcile(body: Reconcile, claims: Admin) -> list[dict[str, Any]]:
+    """Makes the stored tool grants equal to each definition, and says what differed (DEV-F04). A revoked grant stays
+    revoked, so nothing here gives a retired agent its tools back. To take a tool away for now, use the kill switch."""
+    async with db.tx(claims.org_id) as conn:
+        found = await conn.fetch(
+            "SELECT v.version_id, v.definition, a.name, i.version_id IS NULL AS no_identity FROM agent_versions v"
+            " JOIN agents a USING (org_id, agent_id) LEFT JOIN agent_identities i USING (org_id, version_id)"
+            " WHERE a.status<>'retired' AND CASE WHEN $1::text IS NULL THEN v.stage='live' OR v.canary_percent>0"
+            "   ELSE v.version_id=$1 END ORDER BY v.version_id FOR UPDATE OF v",
+            body.version_id,
+        )
+        if body.version_id and not found:
+            raise PlatformError("NOT_FOUND", "no such version of an agent that is not retired")
+        ids = [v["version_id"] for v in found]
+        stored: dict[str, dict[str, Any]] = {i: {} for i in ids}
+        for g in await conn.fetch(
+            "SELECT version_id, tool_name, constraints, revoked_at FROM tool_grants WHERE version_id=ANY($1)",
+            ids,
+        ):
+            stored[g["version_id"]][g["tool_name"]] = g
+        out = []
+        for v in found:
+            wanted, have = granted(json.loads(v["definition"])), stored[v["version_id"]]
+            restored = sorted(wanted.keys() - have.keys())
+            corrected = sorted(
+                t for t, c in wanted.items() if t in have and json.loads(have[t]["constraints"]) != c
+            )
+            removed = sorted(t for t, g in have.items() if t not in wanted and g["revoked_at"] is None)
+            for tool in restored + corrected:
+                await conn.execute(
+                    "INSERT INTO tool_grants (org_id, version_id, tool_name, constraints) VALUES ($1,$2,$3,$4)"
+                    " ON CONFLICT (org_id, version_id, tool_name) DO UPDATE SET constraints=EXCLUDED.constraints, updated_at=now()",
+                    claims.org_id,
+                    v["version_id"],
+                    tool,
+                    json.dumps(wanted[tool]),
+                )
+            if removed:
+                await conn.execute(
+                    "UPDATE tool_grants SET revoked_at=now(), updated_at=now() WHERE version_id=$1 AND tool_name=ANY($2)",
+                    v["version_id"],
+                    removed,
+                )
+            what: dict[str, Any] = {"restored": restored, "corrected": corrected, "removed": removed}
+            if any(what.values()):
+                detail = {"agent": v["name"], "version_id": v["version_id"]} | what
+                await note(conn, claims, "grants.reconciled", detail)
+            out.append(
+                {"agent": v["name"], "version_id": v["version_id"], "no_identity": v["no_identity"]} | what
+            )
+    for o in out:
+        if o["restored"] or o["corrected"] or o["removed"]:
+            await announce(claims, "grants", str(o["version_id"]))
+    return out
 
 
 class Traffic(BaseModel):

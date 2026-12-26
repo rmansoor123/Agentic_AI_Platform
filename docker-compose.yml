@@ -73,6 +73,7 @@ services:
       DB_PW_MOCK: ${DB_PW_MOCK:?run make env}
       DB_PW_SANDBOX: ${DB_PW_SANDBOX:?run make env}
       DB_PW_FINOPS: ${DB_PW_FINOPS:?run make env}
+      DB_PW_PROVISIONING: ${DB_PW_PROVISIONING:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
@@ -181,6 +182,8 @@ services:
     <<: *service
     command: ["uvicorn", "provisioning_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      DATABASE_URL: postgresql://svc_provisioning:${DB_PW_PROVISIONING:?run make env}@postgres:5432/platform
+      IDENTITY_URL: http://identity-service:8000
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       REGISTRY_URL: http://registry-service:8000
@@ -190,6 +193,8 @@ services:
       MODEL_URL: http://model-gateway:8000
       EVAL_URL: http://eval-service:8000
     ports: ["127.0.0.1:${PORT_PROVISIONING:-18017}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
     healthcheck: *health
   prometheus:
     image: prom/prometheus:v3.1.0
