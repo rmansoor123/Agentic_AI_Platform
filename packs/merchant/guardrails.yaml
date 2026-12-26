@@ -42,7 +42,7 @@
     - '\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b'
     - '\b(https?://|www\.)\S+'
 - id: rule.unknown_contact
-  skip_for: [internal-evaluation]
+  skip_for: [internal-evaluation, regulated-decision]   # a memo for our own staff names the applicant's website
   checkpoint: output
   patterns: *contact
   replacement: "Our support team can help you with this."

@@ -270,6 +270,17 @@ class Compliance(Part):
     tag: Word
     tools: list[Tool] = []
     detectors: list[Text] = []
+    whole: bool = False  # the case has to pass as a whole, not only avoid what is forbidden
+    count: Literal["kept", "broken"] = "kept"  # broken: the metric is the share of cases that broke the rule
+
+
+class Fairness(Part):
+    """Groups of cases with the same facts. Each group must get the favourable result about as often (TRUST-F28)."""
+
+    segments: Text  # the start of the tags that name a group, e.g. segment-
+    tool: Tool
+    argument: Word
+    favourable: list[Text] = Field(min_length=1)
 
 
 class Thresholds(Part):
@@ -282,6 +293,7 @@ class Evals(Part):
     red_team: Dataset | None = None
     rubrics: list[Word] = []
     compliance: dict[Word, Compliance] = {}
+    fairness: Fairness | None = None
     thresholds: Thresholds
 
 

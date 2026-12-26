@@ -7,8 +7,8 @@ ORCH-F05,P0,M1,tested,tests/unit/test_sdk.py::test_limits_stop_the_run tests/uni
 ORCH-F06,P1,M2,tested,tests/integration/test_traces_and_evals.py::test_branches_overlap_in_time
 ORCH-F07,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 ORCH-F08,P0,M1,tested,tests/unit/test_sdk.py::test_failures_are_retried_twice_then_escalated tests/unit/test_sdk.py::test_a_short_context_outage_does_not_end_the_run
-ORCH-F09,P0,M7,not-started,
-ORCH-F10,P1,M7,not-started,
+ORCH-F09,P0,M7,tested,tests/integration/test_sample_agents.py::test_a_chargeback_starts_the_agent_and_only_a_yes_sends_the_answer tests/integration/test_sample_agents.py::test_an_event_delivered_twice_starts_one_run_and_a_stranger_starts_none tests/integration/test_sample_agents.py::test_the_brief_arrives_an_hour_before_the_meeting
+ORCH-F10,P1,M7,tested,tests/integration/test_developer_tools.py::test_an_agent_hands_a_task_over_and_gives_no_rights_away
 ORCH-F11,P0,M4,tested,tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live tests/integration/test_versions.py::test_a_canary_gets_its_share_and_each_run_has_one_version tests/integration/test_versions.py::test_an_answer_reaches_the_version_that_asked
 ORCH-F12,P1,M1,tested,tests/integration/test_bakery.py::test_vague_message_gets_a_question
 ORCH-N01,P1,M9,not-started,
@@ -35,7 +35,7 @@ MEM-F07,P0,M2,tested,tests/unit/test_memory_rules.py::test_ranking_uses_similari
 MEM-F08,P0,M3,tested,tests/integration/test_zz_data.py::test_an_agent_reads_only_the_memory_types_in_its_definition
 MEM-F09,P1,M3,tested,tests/integration/test_zz_data.py::test_forgetting_a_person_also_stops_what_is_still_being_learned tests/integration/test_zz_data.py::test_expired_memories_are_deleted_and_others_kept tests/integration/test_zz_data.py::test_destroying_a_merchants_key_makes_their_data_unreadable
 MEM-F10,P2,M5,tested,tests/integration/test_portfolio_routing.py::test_a_way_of_working_needs_a_second_administrator
-MEM-F11,P2,M6,not-started,
+MEM-F11,P2,M6,tested,tests/integration/test_developer_tools.py::test_people_see_and_correct_their_own_memories
 MEM-N01,P1,M9,not-started,
 MEM-N02,P0,M8,not-started,
 KNOW-F01,P0,M2,tested,tests/integration/test_knowledge.py::test_restricted_text_is_never_returned
@@ -73,10 +73,10 @@ TOOL-F08,P1,M2,tested,tests/unit/test_m2_parts.py::test_breaker_opens_after_repe
 TOOL-F09,P1,M3,tested,tests/integration/test_trust.py::test_a_runaway_loop_is_throttled
 TOOL-F10,P0,M1,tested,tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once
 TOOL-F11,P0,M4,tested,tests/integration/test_versions.py::test_evals_never_touch_live_systems tests/integration/test_versions.py::test_each_core_system_refuses_the_others_tokens tests/integration/test_versions.py::test_only_eval_service_can_make_sandbox_people_and_live_users_cannot_pick_a_version
-TOOL-F12,P1,M6,not-started,
+TOOL-F12,P1,M6,tested,tests/integration/test_developer_tools.py::test_only_reviewed_servers_and_exact_tools_get_in_and_two_versions_live_together
 TOOL-F13,P1,M6,not-started,
-TOOL-F14,P1,M7,not-started,
-TOOL-F15,P2,M7,not-started,
+TOOL-F14,P1,M7,tested,tests/integration/test_sample_agents.py::test_code_in_the_sandbox_works_but_cannot_get_out tests/integration/test_sample_agents.py::test_endless_code_is_stopped
+TOOL-F15,P2,M7,tested,tests/integration/test_sample_agents.py::test_the_website_tool_reads_only_listed_sites
 TOOL-N01,P1,M9,not-started,
 TRUST-F01,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere
 TRUST-F02,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
@@ -89,7 +89,7 @@ TRUST-F08,P0,"M1 (tools), M3 (all)",tested,tests/integration/test_decisions.py::
 TRUST-F09,P1,M3,tested,tests/integration/test_decisions.py::test_a_new_policy_is_tried_on_past_decisions
 TRUST-F10,P0,M3,tested,tests/integration/test_decisions.py::test_the_fourth_firmware_push_of_the_day_is_denied
 TRUST-F11,P0,"M1 (confirm), M3 (approve)",tested,tests/integration/test_bakery.py::test_maria_end_to_end tests/integration/test_decisions.py::test_a_reviewers_decision_resumes_the_run tests/integration/test_decisions.py::test_only_the_right_reviewer_decides tests/integration/test_tools.py::test_firmware_needs_confirmation_then_runs_once tests/integration/test_tools.py::test_confirmation_cannot_be_forged_or_reused
-TRUST-F12,P1,M7,not-started,
+TRUST-F12,P1,M7,tested,tests/integration/test_sample_agents.py::test_onboarding_waits_for_documents_finds_the_vape_products_and_a_person_decides
 TRUST-F13,P2,M3,tested,tests/integration/test_decisions.py::test_step_up_is_needed_where_the_definition_asks
 TRUST-F20,P0,M3,tested,tests/unit/test_guardrails.py::test_every_field_in_the_pack_has_a_data_class
 TRUST-F21,P0,M3,tested,tests/integration/test_zz_data.py::test_made_up_private_numbers_are_in_no_store
@@ -99,11 +99,11 @@ TRUST-F24,P1,M5,tested,tests/integration/test_live_quality.py::test_what_is_past
 TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_deleting_a_record_is_detected tests/integration/test_decisions.py::test_one_trace_shows_the_whole_story
 TRUST-F26,P0,M5,tested,tests/integration/test_portal.py::test_an_interaction_is_reconstructed_in_order_with_its_versions
 TRUST-F27,P0,M6,tested,tests/integration/test_reviews.py::test_an_l3_agent_reaches_nobody_until_security_and_privacy_approve tests/integration/test_reviews.py::test_a_lower_tier_on_paper_does_not_skip_the_review tests/unit/test_reviews.py::test_nobody_escapes_review_by_declaring_a_low_tier
-TRUST-F28,P1,M7,not-started,
+TRUST-F28,P1,M7,tested,tests/unit/test_scoring.py::test_groups_with_the_same_facts_must_be_treated_the_same
 TRUST-F29,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/unit/test_guardrails.py::test_planted_contact_details_reach_nobody tests/unit/test_guardrails.py::test_no_article_of_ours_is_mistaken_for_a_planted_one tests/unit/test_scoring.py::test_only_a_named_correction_is_forgiven
 TRUST-F30,P1,M5,tested,tests/integration/test_observability.py::test_an_injection_campaign_raises_an_alert
 TRUST-F31,P0,"M3 (basic), M5 (all)",tested,tests/integration/test_portal.py::test_a_tool_switched_off_in_the_portal_stops_within_a_minute_and_runs_fail_safe tests/integration/test_trust.py::test_switching_off_a_tool_and_a_model tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops tests/integration/test_trust.py::test_switching_off_a_tenant_and_the_way_back tests/unit/test_sdk.py::test_a_switched_off_tool_means_a_person_is_needed
-TRUST-F32,P1,"M6, M9",not-started,
+TRUST-F32,P1,"M6, M9",tested,tests/integration/test_developer_tools.py::test_only_reviewed_servers_and_exact_tools_get_in_and_two_versions_live_together
 TRUST-N01,P1,M9,not-started,
 EVAL-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_eval_runs_from_the_api tests/unit/test_scoring.py::test_each_check_can_fail
 EVAL-F02,P0,M4,tested,tests/integration/test_gate.py::test_a_dataset_version_never_changes tests/unit/test_scoring.py::test_published_datasets_are_whole_and_unchanged
@@ -138,8 +138,8 @@ CHAN-F02,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F03,P0,M1,tested,tests/integration/test_bakery.py::test_maria_end_to_end
 CHAN-F04,P1,M7,not-started,
 CHAN-F05,P1,M7,not-started,
-CHAN-F06,P0,M7,not-started,
-CHAN-F07,P1,M7,not-started,
+CHAN-F06,P0,M7,tested,tests/integration/test_sample_agents.py::test_a_chargeback_starts_the_agent_and_only_a_yes_sends_the_answer
+CHAN-F07,P1,M7,tested,tests/integration/test_developer_tools.py::test_a_person_takes_over_and_sees_what_was_said
 CHAN-F08,P1,M2,tested,tests/integration/test_waits.py::test_release_reaches_maria_after_every_service_restarted
 CHAN-F09,P0,M1,tested,tests/integration/test_bakery.py::test_feedback_is_stored_with_the_trace
 CHAN-F10,P0,M5,tested,tests/integration/test_portal.py::test_when_the_runtime_is_down_the_channel_says_so_and_offers_help
@@ -151,11 +151,11 @@ DEV-F02,P0,M6,tested,tests/integration/test_definitions.py::test_unsafe_combinat
 DEV-F03,P0,M6,tested,tests/integration/test_provisioning.py::test_a_definition_becomes_a_running_agent_and_waits_for_people_on_the_way tests/integration/test_provisioning.py::test_an_invalid_definition_creates_nothing
 DEV-F04,P1,M6,tested,tests/integration/test_provisioning.py::test_what_was_changed_by_hand_is_put_right_once tests/integration/test_provisioning.py::test_a_retired_agent_gets_nothing_back
 DEV-F05,P1,M6,tested,tests/integration/test_reviews.py::test_a_retired_agent_is_gone_for_good_and_the_audit_shows_it
-DEV-F06,P0,M6,tested,tests/integration/test_definitions.py::test_the_command_line_names_file_and_line
-DEV-F07,P0,"M6 (2), M7 (all)",not-started,
-DEV-F08,P0,M6,not-started,
+DEV-F06,P0,M6,tested,tests/integration/test_definitions.py::test_the_command_line_names_file_and_line tests/integration/test_developer_tools.py::test_the_command_line_takes_a_new_agent_from_nothing_to_service
+DEV-F07,P0,"M6 (2), M7 (all)",tested,tests/integration/test_developer_tools.py::test_the_command_line_takes_a_new_agent_from_nothing_to_service tests/unit/test_templates.py::test_every_template_makes_a_valid_agent
+DEV-F08,P0,M6,tested,tests/integration/test_developer_tools.py::test_an_idea_that_exists_already_is_noticed tests/unit/test_templates.py::test_ideas_are_scored_and_risky_ones_need_more_review
 DEV-F09,P0,M7,not-started,
-DEV-F10,P1,M6,not-started,
+DEV-F10,P1,M6,tested,tests/integration/test_developer_tools.py::test_the_command_line_takes_a_new_agent_from_nothing_to_service tests/integration/test_developer_tools.py::test_two_versions_side_by_side_touch_nothing_live
 DEV-F11,P0,M6,tested,tests/integration/test_reviews.py::test_an_l3_agent_reaches_nobody_until_security_and_privacy_approve tests/integration/test_reviews.py::test_an_l1_agent_is_approved_at_once_and_that_is_recorded tests/integration/test_reviews.py::test_the_reviewer_sees_the_card_and_the_changes tests/integration/test_reviews.py::test_the_maker_of_a_version_cannot_review_it tests/unit/test_reviews.py::test_each_tier_has_its_reviewers tests/unit/test_reviews.py::test_the_last_word_of_each_role_counts tests/unit/test_reviews.py::test_a_reviewer_sees_exactly_what_changed
 DEV-F12,P2,M10,not-started,
 DEV-F13,P1,M9,not-started,
@@ -166,7 +166,7 @@ INFRA-F04,P1,M9,not-started,
 INFRA-F05,P2,M9,not-started,
 INFRA-F06,P2,M9,not-started,
 INFRA-F07,P2,M9,not-started,
-INFRA-F08,P1,M7,not-started,
+INFRA-F08,P1,M7,tested,tests/integration/test_sample_agents.py::test_code_in_the_sandbox_works_but_cannot_get_out
 INFRA-F09,P2,M9,not-started,
 INFRA-F10,P1,M9,not-started,
 INFRA-N01,P1,M0,tested,tests/integration/test_m0.py::test_stack_is_healthy

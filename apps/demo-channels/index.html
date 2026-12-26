@@ -74,6 +74,7 @@ const on={
       b.onclick=async()=>{row.remove();p.textContent='You chose: '+o.label;try{await api('/v1/confirmations/'+d.request_id,{option:o.id,session_id:session});wait()}catch{fail()}};row.append(b)});
     c.append(h,p,row);log.scrollTop=log.scrollHeight;row.firstChild.focus()},
   card:d=>add('note',d.body?d.title+': '+d.body:'Sources: '+d.citations.map(c=>`${c.title} (updated ${c.last_updated})`).join('; ')),
+  person:d=>{clearTimeout(quiet);note?.remove();note=bubble=null;if(d.text)add('msg agent',d.name+': '+d.text);if(d.closed)add('note','The conversation with '+d.name.toLowerCase()+' has ended. The assistant answers again.');busy(false)},
   handoff:()=>add('note','A person on our team has been given the details.'),
   done:d=>{clearTimeout(quiet);const row=add('row');bubble=note=null;
     ['Helpful','Not helpful'].forEach((t,i)=>{const b=document.createElement('button');b.type='button';b.textContent=t;
@@ -89,7 +90,7 @@ async function listen(){
         if(f.event){last=f.id;on[f.event]?.(JSON.parse(f.data))}}}
   }catch{if(mine.signal.aborted)return;await new Promise(r=>setTimeout(r,1500))}}}
 $('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||$('send').disabled)return;$('text').value='';asked=text;add('msg user',text);busy(true);wait();
-  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch(e){if(e.code==='POLICY_DENIED'){clearTimeout(quiet);add('note',e.message);busy(false)}else fail()}};
+  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}if(!r.run_id){clearTimeout(quiet);add('note','Sent to our team.');busy(false)}}catch(e){if(e.code==='POLICY_DENIED'){clearTimeout(quiet);add('note',e.message);busy(false)}else fail()}};
 $('who').onchange=$('surface').onchange=start;start();
 </script>
 </body>

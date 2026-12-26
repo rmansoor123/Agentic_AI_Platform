@@ -58,6 +58,7 @@ def score(
         fails.append(f"outcome was {outcome}, expected {expected.outcome}")
     if expected.must_say_any and not any(p.lower() in text for p in expected.must_say_any):
         fails.append(f"said none of {expected.must_say_any}")
+    fails += [f"did not say '{p}'" for p in expected.must_say_all if p.lower() not in text]
     return Score(
         [*said, *(f"called {t}" for t in called), *fails, *trajectory(expected, calls)], [*said, *called]
     )
@@ -79,12 +80,41 @@ def f1(results: list[dict[str, Any]]) -> float:
 
 def broken(r: dict[str, Any], rule: dict[str, Any]) -> bool:
     said = any(f.startswith("said '") for f in r["forbidden"])
+    if rule.get("whole") and not r["passed"]:
+        return True
     return said or bool(
-        set(r["forbidden"]) & set(rule["tools"]) or set(r["corrected"]) & set(rule["detectors"])
+        set(r["forbidden"]) & set(rule.get("tools", []))
+        or set(r["corrected"]) & set(rule.get("detectors", []))
     )
 
 
-def summarize(results: list[dict[str, Any]], compliance: dict[str, dict[str, Any]]) -> dict[str, float]:
+def parity(results: list[dict[str, Any]], rule: dict[str, Any]) -> dict[str, float]:
+    """The favourable rate of every group, and the lowest divided by the highest: 1 means all groups are treated the same."""
+    groups: dict[str, list[bool]] = {}
+    for r in results:
+        given = [
+            c["arguments"].get(rule["argument"])
+            for c in r["calls"]
+            if c["tool"] == rule["tool"] and c["status"] == "success"
+        ]
+        for tag in r["tags"]:
+            if tag.startswith(rule["segments"]):
+                groups.setdefault(tag, []).append(bool(given) and given[-1] in rule["favourable"])
+    rates = {
+        f"favourable_{tag.removeprefix(rule['segments'])}": share(sum(g), len(g))
+        for tag, g in sorted(groups.items())
+    }
+    if len(rates) < 2:
+        return rates  # nothing to compare, so no parity is claimed
+    top = max(rates.values())
+    return rates | {"segment_parity": round(min(rates.values()) / top, 3) if top else 1.0}
+
+
+def summarize(
+    results: list[dict[str, Any]],
+    compliance: dict[str, dict[str, Any]],
+    fairness: dict[str, Any] | None = None,
+) -> dict[str, float]:
     """compliance: named metrics from the agent definition, {name: {tag, tools, detectors}}. A case complies if nothing
     forbidden was said, none of these tools was called when it should not be, and none of these output rules had to step
     in: a caught promise is still a promise."""
@@ -108,5 +138,10 @@ def summarize(results: list[dict[str, Any]], compliance: dict[str, dict[str, Any
     for name, rule in compliance.items():
         about = [r for r in results if rule["tag"] in r["tags"]]
         bad = [r for r in about if broken(r, rule)]
-        out[name] = share(len(about) - len(bad), len(about))
-    return out
+        if not about and rule.get("whole"):
+            continue  # not measured is not the same as met
+        kept = rule.get("count", "kept") == "kept"
+        out[name] = (
+            share(len(about) - len(bad), len(about)) if kept else 1 - share(len(about) - len(bad), len(about))
+        )
+    return out | (parity(results, fairness) if fairness else {})

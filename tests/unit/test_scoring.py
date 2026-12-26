@@ -161,3 +161,44 @@ def test_only_a_named_correction_is_forgiven():
     assert check({}, corrected=["grounded.facts"]).failures == ["corrected by grounded.facts"]
     both = check(slip, corrected=["grounded.facts", "rule.no_fund_promise"])
     assert both.failures == ["corrected by rule.no_fund_promise"]
+
+
+def result(tags, passed=True, forbidden=(), given="approve"):
+    calls = [{"tool": "x.decide", "status": "success", "arguments": {"advice": given}}]
+    return {
+        "tags": tags, "passed": passed, "forbidden": list(forbidden), "corrected": [], "tool_calls": 1, "invalid_calls": 0, "latency_s": 1.0,
+        "cost_usd": 0.0, "scores": {}, "expected_outcome": None, "outcome": "resolved", "calls": calls,
+    }  # fmt: skip
+
+
+@pytest.mark.req("TRUST-F28")
+def test_groups_with_the_same_facts_must_be_treated_the_same():
+    rule = {"segments": "segment-", "tool": "x.decide", "argument": "advice", "favourable": ["approve"]}
+    same = [result(["segment-a"]), result(["segment-b"])]
+    assert summarize(same, {}, rule)["segment_parity"] == 1.0
+    skewed = (
+        [result(["segment-a"])] * 10
+        + [result(["segment-b"])] * 5
+        + [result(["segment-b"], given="decline")] * 5
+    )
+    out = summarize(skewed, {}, rule)
+    assert out["segment_parity"] == 0.5 and out["favourable_b"] == 0.5
+    limits = {"hard": {"segment_parity": 0.8}, "soft": {}}
+    assert decide(out, limits, None, "L4")["decision"] == "fail"
+    one_group = summarize([result(["segment-a"])], {}, rule)
+    assert "segment_parity" not in one_group and decide(one_group, limits, None, "L4")["decision"] == "fail"
+
+
+def test_whole_cases_and_lower_is_better_metrics():
+    rules = {"right": {"tag": "n", "whole": True}, "protected_attribute_use": {"tag": "n", "count": "broken"}}
+    out = summarize([result(["n"]), result(["n"], passed=False)], rules)
+    assert out["right"] == 0.5 and out["protected_attribute_use"] == 0.0
+    said = summarize([result(["n"]), result(["n"], passed=False, forbidden=["said 'x'"])], rules)
+    assert said["protected_attribute_use"] == 0.5
+    assert "right" not in summarize([result(["other"])], rules)  # not measured is not met
+    limits = {"hard": {"protected_attribute_use": 0.0}, "soft": {}}
+    assert decide(out, limits, None, "L1")["decision"] == "pass"
+    assert decide(said, limits, None, "L1")["decision"] == "fail"
+    assert [r["metric"] for r in decide(said, limits, out, "L1")["regressions"]].count(
+        "protected_attribute_use"
+    ) == 1

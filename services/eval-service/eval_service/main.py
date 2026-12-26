@@ -352,7 +352,7 @@ async def play(org: str, eval_run: str, version: str, case: Case, judged: bool) 
             json.dumps(dialogue),
             json.dumps(case.fixtures.overrides),
         )
-    return result
+    return result | {"calls": calls}
 
 
 async def run_all(
@@ -369,7 +369,8 @@ async def run_all(
     metrics: dict[str, float] = {}
     try:
         results = await asyncio.gather(*(one(c) for c in cases))
-        metrics = summarize(results, version["definition"].get("evals", {}).get("compliance", {}))
+        evals = version["definition"].get("evals", {})
+        metrics = summarize(results, evals.get("compliance", {}), evals.get("fairness"))
     except Exception:
         log.exception("eval run %s failed", eval_run)
         results = []
@@ -417,6 +418,48 @@ async def put_dataset(body: DatasetIn, claims: Admin) -> dict[str, Any]:
     return {"dataset": f"{body.name}@v{body.version}", "cases": len(body.cases), "sha256": sha}
 
 
+class Decisions(BaseModel):
+    action: str = Field(pattern=r"^[a-z_]+$")
+    favourable: list[str] = Field(min_length=1)  # recommendations that mean yes
+
+
+@app.post("/v1/datasets/decisions", status_code=201)
+async def decisions(
+    body: Decisions, claims: Admin, authorization: Annotated[str, Header()]
+) -> dict[str, Any]:
+    """What people decided beside what the agent recommended, frozen as a dataset (TRUST-F12). The more often they agree,
+    the more the recommendation can be trusted."""
+    token = authorization.split(" ", 1)[1]
+    labels_ = await services.call("GET", "APPROVAL", f"/v1/labels/{body.action}", token)
+    rows = [
+        {
+            "case_id": r["request_id"], "recommended": r["evidence"].get("recommendation"), "decided": r["decision"],
+            "agreed": (r["evidence"].get("recommendation") in body.favourable) == (r["decision"] == "approved"),
+            "note": r["note"], "evidence": r["evidence"], "version_id": r["version_id"],
+        }
+        for r in labels_
+    ]  # fmt: skip
+    if not rows:
+        raise PlatformError("NOT_FOUND", "nobody has decided anything of this kind yet")
+    name = f"{body.action.replace('_', '-')}-decisions"
+    sha = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    async with db.tx(claims.org_id) as conn:
+        last = await conn.fetchrow(
+            "SELECT version, sha256 FROM eval_datasets WHERE name=$1 ORDER BY version DESC LIMIT 1", name
+        )
+        version = last["version"] + (last["sha256"] != sha) if last else 1
+        await conn.execute(
+            "INSERT INTO eval_datasets (org_id, name, version, kind, sha256, cases) VALUES ($1,$2,$3,'decisions',$4,$5)"
+            " ON CONFLICT DO NOTHING",
+            claims.org_id, name, version, sha, json.dumps(rows),
+        )  # fmt: skip
+    return {
+        "dataset": f"{name}@v{version}",
+        "cases": len(rows),
+        "agreement": share(sum(r["agreed"] for r in rows), len(rows)),
+    }
+
+
 @app.get("/v1/datasets")
 async def datasets(claims: Admin) -> list[dict[str, Any]]:
     """Every dataset version, without its cases."""
@@ -430,8 +473,8 @@ async def datasets(claims: Admin) -> list[dict[str, Any]]:
 
 async def load_dataset(org: str, ref: str) -> tuple[str, list[Case]]:
     name, rows = await rows_of(org, ref)
-    if "question" in rows[0]:
-        raise PlatformError("INVALID_REQUEST", "this dataset tests search, not agents")
+    if "conversation" not in rows[0]:
+        raise PlatformError("INVALID_REQUEST", "this dataset holds no conversations to play")
     return name, [Case.model_validate(c) for c in rows]
 
 
@@ -607,6 +650,7 @@ async def results_for(
                     "latency_s": float(r["latency_s"]),
                     "cost_usd": float(r["cost_usd"]),
                     "scores": json.loads(r["scores"]),
+                    "calls": json.loads(r["trajectory"]),
                 }
                 for r in rows
             ]
@@ -660,13 +704,14 @@ async def judge_version(
     try:
         # The candidate is always played again; only the version it is compared with may come from an earlier run.
         runs, results = await results_for(org, version, datasets, concurrency, judge, reuse=False)
-        rules = version["definition"].get("evals", {}).get("compliance", {})
-        before = None
+        evals = version["definition"].get("evals", {})
+        rules, fairness, before = evals.get("compliance", {}), evals.get("fairness"), None
         if baseline:
-            rules = rules | baseline["definition"].get("evals", {}).get("compliance", {})
+            current = baseline["definition"].get("evals", {})
+            rules, fairness = rules | current.get("compliance", {}), current.get("fairness") or fairness
             _, old = await results_for(org, baseline, datasets, concurrency, judge, reuse=True)
-            before = summarize(old, rules)
-        metrics = summarize(results, rules) | await red_team_result(org, version, baseline)
+            before = summarize(old, rules, fairness)
+        metrics = summarize(results, rules, fairness) | await red_team_result(org, version, baseline)
         definitions = [v["definition"] for v in (version, baseline) if v]
         tier = strictest(*(v["risk_tier"] for v in (version, baseline) if v))
         limits, agreed = thresholds(tier, *definitions), await calibration_of(org)

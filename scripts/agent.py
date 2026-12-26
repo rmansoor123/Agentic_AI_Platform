@@ -6,6 +6,7 @@ agent eval agents/my-helper                                      play its eval c
 agent deploy agents/my-helper                                    put it in service, as far as reviews and evals allow; repeat to continue
 agent status [my-helper]                                         what is in service, and what a version waits for
 agent validate FILE                                              check a definition, change nothing
+agent new-server my-shop --tool look_up                          a tool server from the template, ready for its contract check
 agent apply FILE [--semver 1.2.0] [--skip-evals "why"]           like deploy, for a definition alone; a reason instead of evals is recorded
 
 agent = uv run python scripts/agent.py
@@ -14,6 +15,7 @@ agent = uv run python scripts/agent.py
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -65,11 +67,14 @@ def read(file: Path) -> str:
         sys.exit(f"cannot read {file}: {exc}")
 
 
+def split(text: str) -> list[str]:
+    return [x.strip() for x in text.split(",") if x.strip()]
+
+
 def init(a: argparse.Namespace) -> int:
     folder = a.into / a.name
     if folder.exists():
         sys.exit(f"{folder} exists already; choose another name")
-    split = lambda text: [x.strip() for x in text.split(",") if x.strip()]  # noqa: E731
     answers = Answers(
         name=a.name, goal=a.goal, owner_team=a.owner, accountable_user=a.accountable, cost_center=a.cost_center,
         in_scope=split(a.in_scope or a.goal), out_of_scope=split(a.out_of_scope), tools=split(a.tools),
@@ -90,6 +95,43 @@ def init(a: argparse.Namespace) -> int:
     print(
         f'{folder}: agent.yaml, prompts/system.md, evals/golden.jsonl\nnext: agent run {folder} "a question"'
     )
+    return 0
+
+
+SERVER = '''"""The tools of {name}. Everything around them (tokens, argument checks, logs) comes from mcp_kit."""
+
+from typing import Any
+
+from mcp_kit.server import Call, Tool, serve
+
+
+async def {tool}(args: dict[str, Any], call: Call) -> dict[str, Any]:
+    """call.claims says for whom: org_id, subtenant_id and sub. Pass call.token on, so the system behind checks it too."""
+    return {{"found": args["query"]}}
+
+
+app = serve({{"{name}": [Tool("{tool}", "{about}", {tool}, {{"query": {{"type": "string", "maxLength": 200}}}})]}})
+'''
+
+
+def new_server(a: argparse.Namespace) -> int:
+    folder = a.into / a.name
+    if folder.exists():
+        sys.exit(f"{folder} exists already; choose another name")
+    if not re.fullmatch(r"[a-z][a-z0-9-]+", a.name) or not re.fullmatch(r"[a-z][a-z0-9_]+", a.tool):
+        sys.exit("names are small letters, digits and - (server) or _ (tool)")
+    about = "Look up one thing by name"
+    folder.mkdir(parents=True)
+    (folder / "main.py").write_text(SERVER.format(name=a.name, tool=a.tool, about=about))
+    tool = {
+        "name": f"{a.name}.{a.tool}", "risk_tier": "T0", "description": about, "properties": {"query": {"type": "string", "maxLength": 200}},
+        "output_fields": ["found"], "field_classes": {"found": "internal"}, "example": {"query": "example"},
+    }  # fmt: skip
+    (folder / "tools.yaml").write_text(yaml.safe_dump([tool], sort_keys=False))
+    print(
+        f"{folder}: main.py, tools.yaml\ncheck it:  PYTHONPATH=libs uv run python -m mcp_kit.contract {folder}"
+    )
+    print(f"run it:    PYTHONPATH=libs uv run uvicorn --app-dir {folder} main:app")
     return 0
 
 
@@ -123,6 +165,8 @@ def register(folder: Path) -> tuple[dict[str, Any], str]:
     out = call("POST", PROVISIONING + "/v1/drafts", draft)
     if not out["valid"]:
         sys.exit(report(folder / "agent.yaml", out))
+    for note in out["notes"]:
+        print(f"note: {note}")
     return draft["definition"], out["version_id"]
 
 
@@ -236,6 +280,11 @@ def main() -> int:
     n.add_argument("--cost-center", default="PLT-1")
     n.add_argument("--into", type=Path, default=Path("agents"))
     n.set_defaults(run=init)
+    w = commands.add_parser("new-server", help="a tool server from the template")
+    w.add_argument("name")
+    w.add_argument("--tool", default="look_up")
+    w.add_argument("--into", type=Path, default=Path("tool-servers"))
+    w.set_defaults(run=new_server)
     r = commands.add_parser("run", help="try it against made-up systems")
     r.add_argument("folder", type=Path)
     r.add_argument("text")

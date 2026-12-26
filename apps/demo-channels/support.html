@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support desk</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body data-user="usr_sue">
+<main>
+<h1>Support desk</h1>
+<p class="soft">Signed in as Sue. Your first reply takes the conversation over; the agent stays silent until you close it.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<div class="two"><section aria-label="Waiting conversations"><h2>Waiting</h2><div id="list"></div></section><section id="one" aria-label="Conversation" hidden></section></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+let open=null,seen='';
+const who={user:'Customer',assistant:'Assistant or support'};
+async function show(id,again){const h=await load0('/v1/handoffs/'+id),key=id+h.messages.length;if(again&&(key===seen||id!==open))return;const draft=again?$('reply')?.value:'';open=id;seen=key;const s=$('one'),line=el('p','','soft'),t=el('textarea',draft),l=el('label','Your reply'),row=el('div','','row');s.hidden=false;t.id='reply';t.maxLength=4000;l.append(t);line.setAttribute('role','status');
+  row.append(button('Send','go',b=>busy(b,line,'Sending…',async()=>{await direct('POST',`/v1/handoffs/${id}/reply`,{text:t.value.trim()});t.value='';seen='';await show(id)})),button('Close the conversation','',b=>busy(b,line,'Closing…',async()=>{await direct('POST',`/v1/handoffs/${id}/close`,{});s.hidden=true;open=null;await refresh()})));
+  s.replaceChildren(el('h2',h.subtenant_id||h.user_id),pairs([['Asked',h.summary.asked],['Why it is here',h.summary.reason],['Tried',h.summary.tried]]),el('h3','Conversation'),...h.messages.map(m=>{const p=el('p',m.content,'said'+(m.role==='user'?'':' mine'));p.title=who[m.role]||m.role;p.prepend(el('small',(who[m.role]||m.role)+'\n','soft'));return p}),l,row,line)}
+const load0=async p=>(await direct('GET',p)).json();
+async function refresh(){const rows=await load0('/v1/handoffs');$('state').textContent=rows.length?rows.length+' waiting':'Nobody waits.';$('list').replaceChildren(...rows.map(h=>{const b=button(`${h.subtenant_id||'a colleague'}: ${h.error||'needs a person'}`,'',()=>show(h.session_id).catch(e=>$('state').textContent=e.message)),d=el('div','','row');b.append();d.append(b,el('span',when(h.created_at)+(h.taken_by?', taken by '+h.taken_by:''),'soft'));return d}));if(open)await show(open,true)}
+(async function loop(){try{await refresh()}catch(e){$('state').textContent=e.message}setTimeout(loop,3000)})();
+</script>
+</body>
+</html>

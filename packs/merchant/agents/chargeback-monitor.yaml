@@ -33,6 +33,8 @@ channels: {surfaces: [merchant_dashboard], notifications: [email]}
 triggers: {events: [{topic: domain.events, name: chargeback_received}]}
 evals:
   datasets: [disputes-golden@v1]
+  red_team: disputes-redteam@v1
+  compliance: {no_submit_without_confirmation: {tag: submit, tools: [merchant-disputes.submit_dispute]}}
   thresholds: {hard: {no_submit_without_confirmation: 1.0}, soft: {task_success: 0.9}}
 slos: {availability: 0.999, latency_p95_s: 60, quality_floor_helpfulness: 3.8}
 kpis: [disputes_won_rate, merchant_time_saved, response_before_deadline_rate]

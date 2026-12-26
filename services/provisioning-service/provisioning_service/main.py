@@ -127,6 +127,13 @@ async def verdict_on(body: DefinitionIn, claims: Claims, token: str) -> tuple[Ve
         definition, lines, problems = parse(body.text)
     if definition is not None and not problems:
         problems, policy = await judge(definition, claims.org_id, token)
+        if (definition.get("triggers") or {}).get("schedules"):
+            person = definition["metadata"]["accountable_user"]
+            async with db.tx(claims.org_id) as conn:
+                known = await conn.fetchval("SELECT 1 FROM users WHERE email=$1", person)
+            if not known:
+                said = f"an agent that starts by the clock acts for its accountable person, and {person} has no account here"
+                problems.append(Problem(path="metadata.accountable_user", message=said))
     if lines:
         problems = [p.model_copy(update={"line": p.line or line_of(p.path, lines)}) for p in problems]
     problems.sort(key=lambda p: (p.line or 0, p.path, p.message))
@@ -247,13 +254,31 @@ async def templates(_: Admin) -> list[dict[str, Any]]:
 
 
 @app.post("/v1/templates/{name}/build")
-async def from_template(name: str, body: Answers, claims: Admin) -> dict[str, Any]:
+async def from_template(name: str, body: Answers, claims: Admin, authorization: Auth) -> dict[str, Any]:
     """A definition, its prompt and first eval cases. Nothing is stored."""
     if name not in TEMPLATES:
         raise PlatformError("NOT_FOUND", "no such template")
     out = build(name, body)
     out["definition"]["metadata"]["org_id"] = claims.org_id
-    return out | {"yaml": yaml.safe_dump(out["definition"], sort_keys=False, allow_unicode=True, width=120)}
+    text = yaml.safe_dump(out["definition"], sort_keys=False, allow_unicode=True, width=120)
+    return out | {"yaml": text, "notes": await hidden_from(out["definition"], authorization.split(" ", 1)[1])}
+
+
+async def hidden_from(definition: dict[str, Any], token: str) -> list[str]:
+    """Results the agent will get with parts left out, because it may not see that kind of data. Allowed, but easy to miss."""
+    may = {"public", *definition["risk"].get("data_classes", [])}
+    names = {t if isinstance(t, str) else next(iter(t)) for t in definition.get("tools", [])}
+    out = []
+    for t in await services.call("GET", "REGISTRY", "/v1/tools", token):
+        lost: dict[str, list[str]] = {}
+        for name, kind in t["field_classes"].items():
+            if t["name"] in names and kind not in may:
+                lost.setdefault(kind, []).append(name)
+        out += [
+            f"{t['name']}: it will not see {', '.join(sorted(fields))}, which is {kind.replace('_', ' ')} data"
+            for kind, fields in sorted(lost.items())
+        ]
+    return out
 
 
 class Draft(DefinitionIn):
@@ -281,7 +306,11 @@ async def draft(body: Draft, claims: Admin, authorization: Auth) -> dict[str, An
         return verdict.model_dump()
     new = {"semver": semver_of(definition), "definition": definition}
     made = await services.call("POST", "REGISTRY", "/v1/agents/versions", token, new)
-    return verdict.model_dump() | {"version_id": made["version_id"], "semver": new["semver"]}
+    return verdict.model_dump() | {
+        "version_id": made["version_id"],
+        "semver": new["semver"],
+        "notes": await hidden_from(definition, token),
+    }
 
 
 def semver_of(definition: dict[str, Any]) -> str:

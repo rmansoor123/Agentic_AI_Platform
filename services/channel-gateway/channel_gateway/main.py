@@ -830,14 +830,18 @@ PORTAL = [
         "PROVISIONING",
     ),
     ("GET", r"playground/scenarios|datasets", "EVAL"),
-    ("POST", r"playground", "EVAL"),
+    ("POST", r"playground|gate", "EVAL"),
+    ("GET", r"gate/evr_[0-9A-Z]{26}", "EVAL"),
     ("GET", r"labels/[a-z_]+", "APPROVAL"),
     ("GET", r"interactions", "AUDIT"),
     ("GET", r"traces/trc_[0-9A-Z]{26}/evidence", "AUDIT"),
     ("GET", r"verify", "AUDIT"),
     ("GET", r"incidents", "FINOPS"),
     ("GET", r"showback|portfolio", "FINOPS"),
-    ("GET", r"memories/proposed", "MEMORY"),
+    ("GET", r"memories(/proposed)?", "MEMORY"),
+    ("PATCH", r"memories/mem_[0-9A-Z]{26}", "MEMORY"),
+    ("DELETE", r"memories/mem_[0-9A-Z]{26}", "MEMORY"),
+    ("POST", r"memories:forget", "MEMORY"),
     ("POST", r"memories/mem_[0-9A-Z]{26}/review", "MEMORY"),
     ("GET", r"experiments", "EVAL"),
     ("POST", r"experiments(/exp_[0-9A-Z]{26}/finish)?", "EVAL"),
@@ -846,18 +850,24 @@ PORTAL = [
 ]
 
 
-@app.api_route("/v1/portal/{path:path}", methods=["GET", "POST"])
+@app.api_route("/v1/portal/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
 async def portal(path: str, request: Request, _: User, authorization: Auth) -> Response:
     found = next((s for m, p, s in PORTAL if m == request.method and re.fullmatch(p, path)), None)
     if found is None:
         raise PlatformError("NOT_FOUND", "no such page")
     try:
-        body = json.loads(await request.body()) if request.method == "POST" else None
+        body = json.loads(await request.body()) if request.method in ("POST", "PATCH") else None
     except ValueError as exc:
         raise PlatformError("INVALID_REQUEST", "the request is not JSON") from exc
     token = authorization.split(" ", 1)[1]
     r = await services.fetch(
-        request.method, found, f"/v1/{path}", token, body, params=dict(request.query_params)
+        request.method,
+        found,
+        f"/v1/{path}",
+        token,
+        body,
+        params=dict(request.query_params),
+        timeout_s=200 if path == "playground" else None,  # it waits for the agent
     )
     keep = {k: r.headers[k] for k in ("content-type", "content-disposition") if k in r.headers}
     return Response(r.content, r.status_code, keep)

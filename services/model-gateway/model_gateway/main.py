@@ -41,6 +41,32 @@ llm: httpx.AsyncClient
 redis: Redis
 CACHE_S, CACHE_ENTRIES = 3600, 200
 RATE_PER_MINUTE, DRY_RUNS_PER_MINUTE = 120, 3000
+# A model on our own machine answers one or a few questions at a time (Ollama's OLLAMA_NUM_PARALLEL, plus one that is ready
+# to go). More at once only makes all of them time out and be asked again, so the others wait here. Evals never take the last
+# seat: a person's question does not wait behind them.
+SEATS, WAIT_S = max(2, int(env("LOCAL_MODEL_SEATS", "2"))), 80
+seats, eval_seats = asyncio.Semaphore(SEATS), asyncio.Semaphore(SEATS - 1)
+
+
+@asynccontextmanager
+async def seat(provider: str, dry_run: bool) -> AsyncIterator[None]:
+    if provider != "ollama":
+        yield
+        return
+    line = [eval_seats, seats] if dry_run else [seats]
+    held: list[asyncio.Semaphore] = []
+    try:
+        try:
+            async with asyncio.timeout(WAIT_S):
+                for s in line:
+                    await s.acquire()
+                    held.append(s)
+        except TimeoutError as exc:
+            raise PlatformError("UPSTREAM_ERROR", "the local model is busy") from exc
+        yield
+    finally:
+        for s in held:
+            s.release()
 
 
 @asynccontextmanager
@@ -231,7 +257,8 @@ async def complete(
             s.set_attribute("cached", True)
             return kept, kept["choices"][0]["message"]
         try:
-            r = await llm.post("/v1/chat/completions", json=body)
+            async with seat(model["provider"], claims.dry_run):
+                r = await llm.post("/v1/chat/completions", json=body)
         except httpx.HTTPError as exc:
             raise PlatformError("UPSTREAM_ERROR", "model provider unreachable") from exc
         if r.status_code != 200:

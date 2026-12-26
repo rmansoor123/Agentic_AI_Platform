@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playground</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Playground</h1>
+<p class="soft">Try versions on made-up systems. Nothing here reaches a live system or a real person.</p>
+<section><form id="form"><div class="fields"><label>First version<select id="a"></select></label><label>Second version (optional)<select id="b"></select></label></div>
+<div class="fields"><label>Situation<select id="scenario"></select></label><label>Role of the person<input id="role" value="merchant_owner" pattern="[a-z_]+"></label><label>If it asks for a yes<select id="confirm"><option value="approved">say yes</option><option value="rejected">say no</option></select></label></div>
+<div class="fields"><label>Started by an event (optional)<input id="event" placeholder="application_submitted"></label><label>Record of that event<input id="key" placeholder="app_riverside"></label></div>
+<label>Message<textarea id="text" required maxlength="4000"></textarea></label>
+<button class="go">Run</button> <p id="state" role="status" class="soft"></p></form></section><div id="out" class="two"></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const q=new URLSearchParams(location.search);
+function shown(r){const s=el('section');s.append(el('h2',`${r.agent} ${r.semver}`),el('p',r.answer||(r.error?'It stopped: '+r.error:'No answer.'),'said'));if(r.answer&&r.error)s.append(el('p','Stopped: '+r.error,'bad'));
+  s.append(pairs([['Outcome',r.outcome],['Time',r.seconds&&r.seconds+' s'],['Cost',r.cost_usd!==undefined?'$'+r.cost_usd.toFixed(4):''],['Trace',r.trace_id]]),el('h3','Tool calls'));
+  s.append(r.calls.length?table(['Tool','With','Result'],r.calls.map(c=>[c.tool,JSON.stringify(c.arguments),`${c.status}, ${c.latency_ms} ms`])):el('p','None.','soft'));return s}
+$('form').onsubmit=e=>{e.preventDefault();busy(e.submitter,$('state'),'Running, this can take a minute…',async()=>{$('out').replaceChildren();const versions=[$('a').value,$('b').value].filter(Boolean),b={versions,text:$('text').value,scenario:$('scenario').value,role:$('role').value,confirm:$('confirm').value};if($('event').value)b.event={name:$('event').value,key:$('key').value};
+  $('out').replaceChildren(...(await load('playground',b)).map(shown))})};
+(async()=>{try{const[agents,runs,scenarios]=await Promise.all(['agents','runs','playground/scenarios'].map(x=>load(x))),live=agents.map(a=>[a.version_id,`${a.name} ${a.semver} (in service)`]),have=new Set(live.map(x=>x[0])),drafts=[];
+  for(const r of runs)if(r.version_id&&!have.has(r.version_id)){have.add(r.version_id);drafts.push([r.version_id,`${r.agent} ${r.semver} (draft)`])}
+  if(q.get('version')&&!have.has(q.get('version')))drafts.unshift([q.get('version'),'the draft from the builder']);const all=[...live,...drafts];
+  choices($('a'),all,q.get('version')||live.find(x=>x[1].startsWith('merchant-support '))?.[0]);choices($('b'),[['','none'],...all]);choices($('scenario'),scenarios.map(s=>[s,s==='NONE'?'no records':s==='SCN-SHOP'?'the bakery':s.slice(4).toLowerCase().replaceAll('-',' ')]),'SCN-SHOP')}catch(e){$('state').textContent=e.message}})();
+</script>
+</body>
+</html>

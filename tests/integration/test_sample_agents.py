@@ -231,6 +231,7 @@ async def test_the_copilot_never_offers_more_than_the_catalog_allows(owner):
 
 
 @pytest.mark.req("ORCH-F09")
+@pytest.mark.req("CHAN-F05")
 async def test_the_brief_arrives_an_hour_before_the_meeting(owner):
     """The offset is real: a meeting in 60 minutes and 6 seconds starts the agent in 6 seconds, not at once."""
     key, sent = f"mtg_{uuid4().hex[:8]}", time.monotonic()

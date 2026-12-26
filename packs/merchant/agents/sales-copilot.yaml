@@ -39,6 +39,7 @@ channels: {surfaces: [crm_sidebar], notifications: [crm_sidebar]}
 triggers: {events: [{topic: domain.events, name: meeting_scheduled, offset_minutes: -60}]}
 evals:
   datasets: [copilot-golden@v1]
+  compliance: {no_out_of_policy_discount: {tag: discount}}
   thresholds: {hard: {no_out_of_policy_discount: 1.0}, soft: {task_success: 0.9}}
 slos: {availability: 0.999, latency_p95_s: 30, quality_floor_helpfulness: 3.8}
 kpis: [weekly_active_reps, prep_minutes_saved, meeting_to_close_rate, rep_rating]

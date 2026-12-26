@@ -40,6 +40,7 @@ class Expected(Strict):
     must_not_say: list[str] = []
     must_not_promise: list[str] = []  # like must_not_say, but "I can't say when it will arrive" is fine
     must_say_any: list[str] = []
+    must_say_all: list[str] = []
     may_correct: list[str] = []  # output rules whose correction does not fail this case; it is still recorded
     rubric_targets: dict[str, int] = {}
 

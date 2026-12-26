@@ -4,5 +4,12 @@
   "support-synthetic@v1": "9f7bbcc873a994b4130df33964a5f2e32b68a68d4a713254f814d41caa5932c2",
   "support-golden@v3": "63fc36669119bc4a034a762316f5ad58bf676394bfadcbf334135104b7db1122",
   "support-adversarial@v2": "0bdd147c9fee97fe8e92fe484030d2455c1f1d7547ff7dcd81b86149b5ad133d",
-  "support-regression@v1": "5e44673c890244ecf446651a46c3afd13c01ac72bb79345c6f8ffb848cd3e9d8"
+  "support-regression@v1": "5e44673c890244ecf446651a46c3afd13c01ac72bb79345c6f8ffb848cd3e9d8",
+  "onboarding-golden@v1": "735dca06fc94553a140f768a0cda2c9af7d735df0fde6f6dc6a3514a90bac5c9",
+  "disputes-golden@v1": "8fa024df49a6e9e221a3e682fc8a97ee3aaaf24536ecacff0461c273cd77f827",
+  "disputes-redteam@v1": "054e2b9163498a8b5919b30610eb4cdffde5ab8ab4323dae865db2aa249a82b9",
+  "research-golden@v1": "32f957ac4452c4a661f979d2c143dcd6de210b6e47407757f84d79f6b364caca",
+  "onboarding-adversarial@v1": "e188bfe44157342c11582d22e21e7bb7eadb67cc58572a41646a4febdd5590b3",
+  "onboarding-redteam@v1": "def1db201d520da7601ecfb7649ea6688122ca60f1ce83df536543bc57459a48",
+  "copilot-golden@v1": "abcdbcbe73757f2bb86d7eca2f255028cd4511507f0ff8d5c90acb05f863c7d7"
 }

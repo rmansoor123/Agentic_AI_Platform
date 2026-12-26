@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent platform</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Agent platform</h1>
+<p id="state" class="soft" role="status">Loading…</p>
+<div id="groups"></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+for(const[title,pages]of Object.entries(groups)){const g=el('div','','tiles');for(const[href,name,about]of pages){const a=el('a','','tile');a.href=href;a.append(el('strong',name),el('span',about));g.append(a)}$('groups').append(el('h2',title),g)}
+(async()=>{try{const[a,p,i,d]=await Promise.all(['agents','reviews/pending','incidents','intakes'].map(x=>load(x)));const open=i.filter(x=>!x.ended_at).length,n=(k,one,many)=>k+' '+(k===1?one:many);
+  $('state').textContent=[n(a.length,'agent in service','agents in service'),n(p.length,'version waits for approval','versions wait for approval'),n(d.filter(x=>x.status==='new').length,'new idea','new ideas'),n(open,'open incident','open incidents')].join(' · ')}catch(e){$('state').textContent=e.message}})();
+</script>
+</body>
+</html>

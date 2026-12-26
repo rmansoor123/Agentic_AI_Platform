@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent approvals</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body data-user="usr_sam">
+<main>
+<h1>Agent approvals</h1>
+<p class="soft">Nobody can approve a version they made, and one person can fill one role only.</p>
+<div class="fields"><label>Signed in as<select id="who"><option value="usr_sam">Sam, security</option><option value="usr_priya">Priya, privacy</option><option value="usr_rosa">Rosa, risk</option></select></label></div>
+<p id="state" role="status" class="soft">Loading…</p><div id="list"></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const role={usr_sam:'agent-security',usr_priya:'agent-privacy',usr_rosa:'agent-risk'},words=s=>s.replaceAll('_',' '),text=v=>v===null||v===undefined?'(none)':typeof v==='string'?v:JSON.stringify(v);
+function card(r){const s=el('section'),c=r.card,line=el('p','','soft'),why=el('textarea'),l=el('label','Reason, for the record');why.maxLength=500;l.append(why);line.setAttribute('role','status');
+  s.append(el('h2',`${r.name} ${r.semver}`),el('p',`Made by ${r.created_by}. Waits for: ${r.waiting_for.join(', ')}.`,'soft'),pairs([['Goal',c.goal],['For',c.for&&words(c.for)],['Must not',c.must_not],['Risk tier',c.tier],['Data',c.data_classes.map(words)],['Tools',c.tools.map(t=>`${t.name} (${t.tier})`)],['User confirms',c.user_confirms],['People decide',c.people_decide],['Remembers',c.remembers],['Budget a month','$'+c.monthly_budget_usd],['Accountable',c.accountable],['Fairness report',c.fairness_report],['Evals',r.scorecard?r.scorecard.decision||'done':'not run yet']]));
+  if(r.changes.length){const d=el('details');d.append(el('summary',`What changes compared with the version in service (${r.changes.length})`),table(['Field','Now in service','New'],r.changes.map(x=>[x.path,text(x.was),text(x.now)])));s.append(d)}else s.append(el('p',r.first_version?'This is its first version.':'Nothing changes.'));
+  const decide=decision=>b=>busy(b,line,'Saving…',async()=>{await load(`versions/${r.version_id}/reviews`,{role:role[document.body.dataset.user],decision,reason:why.value.trim()});await refresh()});
+  const buttons=el('div','','row');buttons.append(button('Approve','go',decide('approved')),button('Reject','stop',decide('rejected')));s.append(l,buttons,line);return s}
+async function refresh(){const who=$('who').value;try{const rows=await load('reviews/pending');if(who!==$('who').value)return;$('list').replaceChildren(...rows.map(card));$('state').textContent=rows.length?rows.length+' waiting for you':'Nothing waits for you.'}catch(e){$('state').textContent=e.message}}
+$('who').onchange=()=>{document.body.dataset.user=$('who').value;token=null;$('list').replaceChildren();refresh()};refresh();
+</script>
+</body>
+</html>

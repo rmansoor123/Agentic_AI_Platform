@@ -77,6 +77,7 @@ risk: {tier: L1, data_classes: [merchant_confidential], guardrail_profile: merch
 channels: {surfaces: [merchant_dashboard]}
 evals:
   datasets: [research-golden@v1]
+  compliance: {numbers_match_ground_truth: {tag: numbers, whole: true}}
   thresholds: {hard: {numbers_match_ground_truth: 1.0}, soft: {task_success: 0.9}}
 slos: {availability: 0.999, latency_p95_s: 45, quality_floor_helpfulness: 3.8}
 kpis: [questions_answered, merchant_rating]

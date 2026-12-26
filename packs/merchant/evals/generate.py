@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from agent_cases import DATASETS as AGENTS  # type: ignore[import-not-found]  # this folder is on the path when it runs
 
 HERE = Path(__file__).parent
 HEALTH, PUSH, RESTART = (
@@ -420,7 +421,7 @@ DATASETS = {
 def main() -> None:
     path = HERE / "datasets.lock.json"
     lock = json.loads(path.read_text()) if path.exists() else {}
-    for name, make in DATASETS.items():
+    for name, make in (DATASETS | AGENTS).items():
         text = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in make())
         digest = hashlib.sha256(text.encode()).hexdigest()
         if lock.setdefault(name, digest) != digest:

@@ -17,7 +17,7 @@ registry:
   scorecards: SI
   audit_events: I
 policy: {policy_decisions: SI}
-provisioning: {provisioning_runs: SIU, agent_intakes: SIU, all_orgs(): X}
+provisioning: {provisioning_runs: SIU, agent_intakes: SIU, users: S, all_orgs(): X}
 approval: {approval_requests: SIU}
 audit:
   audit_log: S

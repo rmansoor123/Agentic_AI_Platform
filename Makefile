@@ -1,4 +1,4 @@
-.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit gate redteam retrieval onboard gate-stack gate-ci gate-retrieval gate-down demo-m4 demo-m5 operate-demo dashboards validate
+.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit gate redteam retrieval onboard gate-stack gate-ci gate-retrieval gate-down demo-m4 demo-m5 demo-m6 demo-m7 operate-demo dashboards validate
 COMPOSE = docker compose
 # Compose does not notice edits to mounted config files, so their hash is part of the environment.
 export CONFIG_SHA := $(shell find deploy policies packs/merchant/policies -type f | sort | xargs cat | shasum | cut -c1-12)
@@ -58,6 +58,13 @@ demo-m5: up seed ## start, cause five kinds of trouble, reset the demo data, pri
 	@echo "Portal:           http://localhost:18000/demo/portfolio.html   (steps: README.md)"
 	@echo "Dashboards:       http://localhost:18016  (admin, GRAFANA_PASSWORD in .env)"
 	@echo "Device and chat:  http://localhost:18000/demo/"
+demo-m6: up seed ## start, make agents from files and from nothing, print where to look
+	PYTHONPATH=libs:. uv run --env-file .env python -m scripts.demo_m6
+	@echo "Portal:           http://localhost:18000/demo/home.html   (steps: README.md)"
+demo-m7: up seed ## start, make an agent in the builder, run the four sample agents, print where to look
+	PYTHONPATH=libs:. uv run --env-file .env python -m scripts.demo_m7
+	@echo "Builder:          http://localhost:18000/demo/builder.html   (steps: README.md)"
+	@echo "Portal:           http://localhost:18000/demo/home.html"
 operate-demo:    ## a bad release, a spent budget, a switched-off tool and an outage on the running stack
 	PYTHONPATH=libs:. uv run --env-file .env python scripts/operate_demo.py
 validate:        ## check an agent definition: make validate FILE=packs/merchant/agents/merchant-support.yaml

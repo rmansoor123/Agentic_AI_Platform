@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ideas for agents</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Ideas for agents</h1>
+<p class="soft">Describe the problem, not the solution. You see at once how it scores and whether something like it exists.</p>
+<section><form id="form"><div class="fields"><label>Name<input id="title" required minlength="3" maxlength="100"></label></div>
+<label>What goes wrong today, for whom?<textarea id="problem" required minlength="20" maxlength="1000"></textarea></label>
+<div class="fields"><label>Times a week<input id="people_per_week" type="number" min="0" value="100" required></label><label>Minutes each time<input id="minutes_each" type="number" min="0" max="600" value="10" required></label>
+<label>Data and tools<select id="data_ready"><option value="5">All there</option><option value="3" selected>Partly there</option><option value="1">Nothing yet</option></select></label></div>
+<label class="check"><input type="checkbox" id="private_data">It reads private data</label><label class="check"><input type="checkbox" id="moves_money_or_changes_records">It moves money or changes records</label><label class="check"><input type="checkbox" id="decides_about_people">It decides about people, such as credit or access</label>
+<button class="go">Send the idea</button> <p id="sent" role="status" class="soft"></p></form></section>
+<h2>All ideas</h2><p id="state" role="status" class="soft">Loading…</p><div id="list"></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const like=s=>s.map(x=>`${x.name} (${x.kind}, ${Math.round(x.likeness*100)}% alike)`).join(', ');
+function card(i){const s=el('section'),p=i.answers.score,line=el('p','','soft');line.setAttribute('role','status');s.append(el('h3',`${i.title}: ${i.score} of 100`),el('p',i.problem),pairs([['Expected risk tier',i.tier],['Hours a week',p.hours_per_week],['Points',`time saved ${p.time_saved}, feasibility ${p.feasibility}, low risk ${p.low_risk}`],['Similar',like(i.similar_to)||'nothing found'],['Status',i.status+(i.note?': '+i.note:'')]]));
+  if(i.status==='new'){const l=el('label','Why?'),n=el('input'),row=el('div','','row'),go=status=>b=>busy(b,line,'Saving…',async()=>{await load('intakes/'+i.intake_id,{status,note:n.value.trim()});await refresh()});n.maxLength=500;l.append(n);row.append(button('Accept','go',go('accepted')),button('Decline','',go('declined')));s.append(l,row,line)}
+  else if(i.status==='accepted'){const a=el('a','Build it','button');a.href='builder.html?goal='+encodeURIComponent(i.problem.slice(0,300));s.append(a)}return s}
+async function refresh(){try{const rows=await load('intakes');$('list').replaceChildren(...rows.map(card));$('state').textContent=rows.length?'':'No ideas yet.'}catch(e){$('state').textContent=e.message}}
+$('form').onsubmit=e=>{e.preventDefault();busy(e.submitter,$('sent'),'Comparing with what exists…',async()=>{const v=id=>$(id).type==='checkbox'?$(id).checked:$(id).value,b={title:v('title'),problem:v('problem')};['people_per_week','minutes_each','data_ready'].forEach(k=>b[k]=+v(k));['private_data','moves_money_or_changes_records','decides_about_people'].forEach(k=>b[k]=v(k));
+  const r=await load('intakes',b);$('form').reset();await refresh();return `Scored ${r.score.total} of 100. `+(r.similar_to.length?'Look at these first: '+like(r.similar_to):'Nothing like it exists yet.')})};refresh();
+</script>
+</body>
+</html>

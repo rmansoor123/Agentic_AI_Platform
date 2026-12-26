@@ -25,7 +25,11 @@ clear(check) if {
 open contains check if {
 	some check, _ in passed
 	not clear(check)
+	not hit(check)
 }
+
+# A hit is an answer, not an open check. It has a reason code of its own.
+hit(check) if v[check].result == "hit"
 
 categories contains name if {
 	some name, pattern in restricted

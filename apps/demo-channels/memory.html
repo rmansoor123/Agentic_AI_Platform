@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My memories</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body data-user="usr_maria" data-subtenant="mer_maria_bakery">
+<main>
+<h1>What agents remember about you</h1>
+<p class="soft">Signed in as Maria, owner of Maria's Bakery. You can correct or delete each entry. Agents use the new text from the next conversation on.</p>
+<p id="state" role="status" class="soft">Loading…</p><div id="list"></div>
+<section><h2>Forget everything</h2><p>Deletes all that agents learned from you. This cannot be undone.</p><button class="stop" id="forget" type="button">Forget me</button></section>
+<dialog id="sure" aria-labelledby="sure-title"><h2 id="sure-title">Delete everything agents learned from you?</h2><form method="dialog" class="row"><button value="no">Keep it</button><button value="yes" class="stop">Delete</button></form></dialog>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const about={user:'about you',subtenant:'about the shop',session:'from this conversation'};
+function card(m){const s=el('section'),t=el('textarea',m.content),l=el('label',`Remembered ${about[m.scope]||''}, ${when(m.updated_at)}`),line=el('p','','soft'),row=el('div','','row'),path='/v1/portal/memories/'+m.memory_id;t.maxLength=600;l.append(t);line.setAttribute('role','status');
+  row.append(button('Save','go',b=>busy(b,line,'Saving…',async()=>{await direct('PATCH',path,{text:t.value.trim()});return 'Saved.'})),button('Delete','',b=>busy(b,line,'Deleting…',async()=>{await direct('DELETE',path);await refresh()})));s.append(l,row,line);return s}
+async function refresh(){const rows=await load('memories');$('list').replaceChildren(...rows.map(card));$('state').textContent=rows.length?'':'Nothing is remembered.'}
+$('forget').onclick=()=>$('sure').showModal();$('sure').onclose=()=>{if($('sure').returnValue==='yes')busy($('forget'),$('state'),'Deleting…',async()=>{await load('memories:forget',{user_id:'usr_maria'});await refresh();return 'Everything learned from you is deleted.'})};
+refresh().catch(e=>$('state').textContent=e.message);
+</script>
+</body>
+</html>

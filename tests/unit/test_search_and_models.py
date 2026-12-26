@@ -119,3 +119,29 @@ def test_ci_runs_the_gate_with_a_time_limit():
     assert (
         step["timeout-minutes"] <= 30 and "continue-on-error" not in step
     )  # candidate, plus the version in service
+
+
+async def test_evals_never_take_the_last_seat_at_a_local_model():
+    import asyncio
+
+    from model_gateway import main as gateway
+
+    busy, most = {True: 0, False: 0}, {True: 0, False: 0}
+
+    async def one(dry_run):
+        async with gateway.seat("ollama", dry_run):
+            busy[dry_run] += 1
+            most[dry_run] = max(most[dry_run], busy[dry_run])
+            assert busy[True] + busy[False] <= gateway.SEATS
+            await asyncio.sleep(0.01)
+            busy[dry_run] -= 1
+
+    evals = [asyncio.create_task(one(True)) for _ in range(12)]
+    await asyncio.sleep(0.001)
+    async with (
+        asyncio.timeout(0.008),
+        gateway.seat("ollama", False),
+    ):  # a person, while evals hold all the seats they may
+        pass
+    await asyncio.gather(*evals)
+    assert most[True] == gateway.SEATS - 1

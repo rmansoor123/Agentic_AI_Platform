@@ -55,3 +55,9 @@ test_large_volume_needs_two_people if {
 	with_([{"op": "replace", "path": "/expected_volume_usd", "value": 300000}]).second_level
 	not with_([]).second_level
 }
+
+test_a_hit_is_not_also_an_open_check if {
+	d := p.decision with input as {"verifications": {"sanctions_screen": {"outcome": "success", "result": "hit"}}, "website": {"pages": []}, "risk_band": "low", "expected_volume_usd": 1}
+	not "sanctions_screen" in d.open_checks
+	"kyb_verify" in d.open_checks
+}

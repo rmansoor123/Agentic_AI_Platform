@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sales sidebar</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body data-user="usr_jason">
+<main>
+<h1>Sales sidebar</h1>
+<p class="soft">Signed in as Jason, sales. The assistant prepares; you decide what is sent.</p>
+<div class="two"><section><h2>Sunrise Cafe</h2><dl class="facts"><dt>Contact</dt><dd>Dana Reyes</dd><dt>Meeting</dt><dd>today at 2 pm</dd><dt>Stage</dt><dd>qualified</dd></dl>
+<h2>Sent to you</h2><p class="soft">Briefs that arrived by themselves an hour before a meeting.</p><div id="inbox"></div></section>
+<section><h2>Assistant</h2><div id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+<form id="form"><label>Ask<textarea id="text" maxlength="4000" required>Prep me for my meeting with Sunrise Cafe</textarea></label><button class="go">Send</button> <span id="state" role="status" class="soft"></span></form></section></div>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+let session,answer,stop;
+const add=(text,mine)=>{const p=el('p',text,'said'+(mine?' mine':''));$('log').append(p);return p},end=()=>{answer=null;$('form').querySelector('button').disabled=false;$('state').textContent=''};
+const on={progress:d=>$('state').textContent=d.message,token:d=>{answer??=add('');answer.textContent+=d.text},card:d=>{if(d.citations)add('Sources: '+d.citations.map(c=>c.title).join('; ')).classList.add('soft')},handoff:()=>{add('This needs a person. Your team was told.');end()},error:d=>{add(d.message||'It did not work.');end()},done:end};
+$('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text)return;e.submitter.disabled=true;add(text,true);$('text').value='';$('state').textContent='Working…';
+  try{const r=await(await direct('POST','/v1/messages',{text,channel:'crm_sidebar',target_agent:'sales-copilot',session_id:session})).json();if(!session){session=r.session_id;follow(session,on)}}catch(x){add(x.message);end()}};
+async function inbox(){try{const rows=(await(await direct('GET','/v1/notifications')).json()).filter(n=>n.channel==='crm_sidebar');$('inbox').replaceChildren(...(rows.length?rows.slice(0,5).map(n=>{const d=el('details');d.append(el('summary',when(n.created_at)),el('p',n.body,'said'));return d}):[el('p','Nothing yet.')]))}catch{}setTimeout(inbox,5000)}inbox();
+</script>
+</body>
+</html>

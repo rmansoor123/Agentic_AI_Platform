@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Builder</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Builder</h1>
+<p class="soft">Answer a few questions, try the agent, then put it in service. The same checks apply as for agents made by developers.</p>
+<section><h2>1. What should it do?</h2><form id="form">
+<div class="fields"><label>Template<select id="template"></select></label><label>Name<input id="name" required pattern="[a-z][a-z0-9\-]+" placeholder="order-helper"></label></div><p id="about" class="soft"></p>
+<label>Goal<input id="goal" required minlength="10" maxlength="300"></label>
+<label>Instructions<textarea id="instructions" required minlength="20" maxlength="6000" placeholder="How it should work, what matters, what the answer looks like"></textarea></label>
+<div class="fields"><label>Helps with (separate with commas)<input id="in_scope" required></label><label>Must not help with<input id="out_of_scope" required value="legal or tax advice"></label></div>
+<div class="fields"><label>Team<input id="owner_team" required value="platform-team"></label><label>Accountable person<input id="accountable_user" type="email" required value="owner@demo.example"></label><label>Cost center<input id="cost_center" required value="PLT-1"></label><label>Budget a month (USD)<input id="monthly_usd" type="number" min="1" value="100" required></label></div>
+<div class="fields"><label>Risk tier<select id="risk_tier"><option value="L0">L0, only public information</option><option value="L1" selected>L1, internal help</option><option value="L2">L2, private data or small changes</option><option value="L3">L3, talks to customers and acts</option><option value="L4">L4, prepares decisions about people</option></select></label><label>Where people use it<select id="surface"><option value="web_chat">Web chat</option><option value="crm_sidebar">Sales sidebar</option><option value="portal">Portal</option></select></label></div>
+<fieldset><legend>Tools</legend><div class="pick" id="tools"></div></fieldset><fieldset><legend>Knowledge</legend><div class="pick" id="collections"></div></fieldset><fieldset><legend>Data it may see</legend><div class="pick" id="data_classes"></div></fieldset>
+<div class="fields"><label>Started by this event (optional)<input id="event" pattern="[a-z_]+"></label><label>Then sends the result to<select id="notify"><option value="">nobody</option><option value="crm_sidebar">Sales sidebar</option><option value="email">Email</option><option value="sms">Text message</option></select></label></div>
+<button class="go">Make the draft</button> <label class="button" style="flex:none;display:inline-flex;margin:0">or open an agent file<input id="file" type="file" accept=".yaml,.yml" hidden></label> <p id="made" role="status" class="soft"></p></form></section>
+<section id="draft" hidden><h2>2. Its steps</h2><p class="soft">They run from top to bottom.</p><ul id="notes" class="warn"></ul><div id="steps"></div><div class="row"><label style="flex:0 1 260px">Add a step<select id="kind"></select></label><button id="add" type="button">Add</button></div><p id="stepstate" role="status" class="soft"></p>
+<details><summary>The whole definition</summary><label>Agent file<textarea id="yaml" class="code" spellcheck="false"></textarea></label></details><div class="row"><button id="check" type="button">Check</button><button id="download" type="button">Download</button></div><p id="checked" role="status" class="soft"></p></section>
+<section id="try" hidden><h2>3. Try it</h2><div class="fields"><label>Situation<select id="scenario"></select></label></div><label>Message<textarea id="text" maxlength="4000"></textarea></label><button id="run" type="button" class="go">Run on made-up systems</button> <p id="ran" role="status" class="soft"></p><div id="out"></div></section>
+<section id="ship" hidden><h2>4. Put it in service</h2><p class="soft">Its eval cases have to pass, and from tier L2 on people have to approve it.</p><div class="row"><button id="evals" type="button">Run the evals</button><button id="apply" type="button" class="go">Put in service</button></div><p id="shipped" role="status" class="soft"></p><div id="progress"></div></section>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const q=new URLSearchParams(location.search),list=id=>[...document.querySelectorAll(`#${id} input:checked`)].map(x=>x.value),split=id=>$(id).value.split(',').map(x=>x.trim()).filter(Boolean);
+const KINDS={agentic:['The model works on it',['progress','max_steps']],tool:['One tool',['tool','args']],parallel_tools:['Several tools at once',['tools','args']],policy:['Company rules decide',['package','input']],approval:['A person decides',['action','summary']],wait:['Wait for an event',['event','key','deadline_hours']],notify:['Send a message',['channel','text']],delegate:['Ask another agent',['agent','text']],answer:['Answer',['text']]};
+const NAMES={progress:'Shown while it works',max_steps:'Most rounds',tool:'Tool',args:'With (JSON)',tools:'Tools (commas)',package:'Rule set',input:'With (JSON)',action:'Decision',summary:'What the person reads',event:'Event',key:'Record',deadline_hours:'Give up after hours',channel:'Channel',text:'Text',agent:'Agent'};
+let made=null,flow=[],version=null,known=[];
+function pick(id,values,on=[]){$(id).replaceChildren(...values.map(([v,t])=>{const l=el('label','','check'),i=el('input');i.type='checkbox';i.value=v;i.checked=on.includes(v);l.append(i,el('span',t));return l}))}
+function answers(){const a={flow:made&&flow.length?flow:null};for(const k of['name','goal','instructions','owner_team','accountable_user','cost_center','risk_tier','surface'])a[k]=$(k).value.trim();a.monthly_usd=+$('monthly_usd').value;a.in_scope=split('in_scope');a.out_of_scope=split('out_of_scope');for(const k of['tools','collections','data_classes'])a[k]=list(k);a.event=$('event').value||null;a.notify=$('notify').value||null;
+  const risky=known.filter(t=>a.tools.includes(t.name)&&['T2','T3'].includes(t.risk_tier));a.confirm=risky.map(t=>t.name);return a}
+function show(){['draft','try','ship'].forEach(id=>$(id).hidden=false);version=null;drawSteps()}
+async function build(){if(!made?.built&&made)throw new Error('This draft came from a file: change its text below.');const out=await load(`templates/${$('template').value}/build`,answers());made=out;made.built=true;flow=out.definition.pattern.flow;$('yaml').value=out.yaml;$('notes').replaceChildren(...out.notes.map(n=>el('li',n)));show()}
+const change=f=>{f();busy(null,$('stepstate'),'Updating…',build)};
+function drawSteps(){$('steps').replaceChildren(...flow.map((s,i)=>{const d=el('fieldset','','step'),[title,fields]=KINDS[s.type]||[s.type,[]],row=el('div','','fields');d.append(el('legend',`${i+1}. ${title}`));
+  for(const f of['id',...fields]){const l=el('label',f==='id'?'Name of the step':NAMES[f]),v=s[f];let x;if(f==='tool'){x=el('select');choices(x,known.map(t=>t.name),v)}else{x=el('input');x.value=v===undefined?'':Array.isArray(v)?v.join(', '):typeof v==='object'?JSON.stringify(v):v}
+    x.disabled=!made?.built;x.onchange=()=>{const t=x.value.trim();let n;try{n=f==='args'||f==='input'?JSON.parse(t||'{}'):f==='tools'?t.split(',').map(y=>y.trim()).filter(Boolean):['max_steps','deadline_hours'].includes(f)?+t:t}catch{$('stepstate').textContent=NAMES[f]+' is not valid JSON.';return}change(()=>{if(t===''&&f!=='id')delete s[f];else s[f]=n})};l.append(x);row.append(l)}
+  const r=el('div','','row');if(made?.built)r.append(button('Up','',()=>i&&change(()=>flow.splice(i-1,0,...flow.splice(i,1)))),button('Remove','',()=>change(()=>flow.splice(i,1))));d.append(row,r);return d}))}
+const text=()=>({text:$('yaml').value}),problems=o=>o.problems.map(p=>(p.line?`Line ${p.line}: `:'')+(p.path?p.path+': ':'')+p.message).join('\n');
+async function draft(){const o=await load('drafts',{...text(),prompts:made?.prompts||[],dataset:made?.dataset});if(!o.valid)throw new Error(problems(o));version=o.version_id;return o}
+$('form').onsubmit=e=>{e.preventDefault();busy(e.submitter,$('made'),'Making it…',async()=>{if(!made?.built)made=null;flow=[];await build();return 'The draft is below.'})};
+$('add').onclick=()=>change(()=>{const t=$('kind').value,n={id:'step_'+(flow.length+1),type:t};if(t==='tool')n.tool=known[0].name;if(t==='answer'||t==='notify'||t==='delegate')n.text='…';flow.splice(Math.max(flow.length-1,0),0,n)});
+$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;made={prompts:[]};flow=[];$('yaml').value=await f.text();show();document.querySelector('#draft details').open=true;$('made').textContent=f.name+' is open below.'};
+$('yaml').oninput=()=>{version=null;$('checked').textContent=''};
+$('check').onclick=e=>busy(e.target,$('checked'),'Checking…',async()=>{const d=await draft();$('notes').replaceChildren(...d.notes.map(n=>el('li',n)));return 'Everything it names exists and fits together.'});
+$('download').onclick=()=>save(($('name').value||'agent')+'.yaml',new Blob([$('yaml').value]));
+$('run').onclick=e=>busy(e.target,$('ran'),'Running, this can take a minute…',async()=>{$('out').replaceChildren();if(!version)await draft();const[r]=await load('playground',{versions:[version],text:$('text').value||'Hello',scenario:$('scenario').value,role:'merchant_owner'});
+  $('out').append(el('p',r.answer||'No answer.','said'),pairs([['Outcome',r.outcome],['Stopped',r.error],['Time',r.seconds&&r.seconds+' s'],['Tools',r.calls.map(c=>`${c.tool} (${c.status})`)]]));const a=el('a','Compare with another version','button');a.href='playground.html?version='+version;$('out').append(a)});
+$('evals').onclick=e=>busy(e.target,$('shipped'),'Playing the cases…',async()=>{if(!version)await draft();const g=await load('gate',{agent_version_id:version,judge:0});let r;do{await new Promise(x=>setTimeout(x,1500));r=await load('gate/'+g.gate_id)}while(r.status==='running');
+  $('progress').replaceChildren(...(r.failing_cases||[]).map(f=>el('p',`${f.case_id}: ${f.failures.join('; ')}`)));return r.decision==='pass'?`Passed: ${g.cases} cases.`:'Not passed.'});
+$('apply').onclick=e=>busy(e.target,$('shipped'),'Setting it up…',async()=>{await draft();const r=await load('definitions:apply',text());if(r.status==='invalid')throw new Error(problems(r));$('progress').replaceChildren(table(['Step','State','Details'],r.steps.map(s=>[s.step,s.state,s.detail])));if(r.error)throw new Error(r.error);
+  return {done:'In service.',waiting_for_review:'It waits for approval. Come back when the reviewers have decided.',waiting_for_evals:'Run the evals first.'}[r.status]||r.status});
+(async()=>{try{const[t,tools,c,s]=await Promise.all(['templates','tools','collections','playground/scenarios'].map(x=>load(x)));known=tools;choices($('template'),t.map(x=>[x.template,x.title]),q.get('template'));const about=()=>$('about').textContent=t.find(x=>x.template===$('template').value).about;$('template').onchange=about;about();
+  pick('tools',tools.map(x=>[x.name,`${x.name}: ${x.description}`]));pick('collections',c.map(x=>[x.name,x.name]));pick('data_classes',['public','internal','merchant_confidential','prospect_confidential','restricted_pii'].map(x=>[x,x.replaceAll('_',' ')]),['internal']);choices($('scenario'),s.map(x=>[x,x==='NONE'?'no records':x==='SCN-SHOP'?'the bakery':x.slice(4).toLowerCase().replaceAll('-',' ')]));choices($('kind'),Object.entries(KINDS).map(([k,v])=>[k,v[0]]));$('goal').value=q.get('goal')||''}catch(e){$('made').textContent=e.message}})();
+</script>
+</body>
+</html>

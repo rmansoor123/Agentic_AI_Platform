@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catalog</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Catalog</h1>
+<p class="soft">Everything an agent can be made of, and who owns it.</p>
+<div class="fields"><label>Show<select id="kind"><option value="agents">Agents</option><option value="tools">Tools</option><option value="collections">Knowledge collections</option><option value="prompts">Prompts</option><option value="templates">Templates</option></select></label>
+<label>Search<input id="find" type="search" autocomplete="off"></label></div>
+<section><p id="state" role="status" class="soft">Loading…</p><div id="list"></div></section>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const link=(text,href)=>{const a=el('a',text);a.href=href;return a},age=t=>t?new Date(t).toLocaleDateString():'';
+const show={
+ agents:[['Agent','Team','Tier','Status','Version'],x=>[link(x.name,'agent.html?agent='+encodeURIComponent(x.name)),x.owner_team,x.risk_tier,x.status,x.semver]],
+ tools:[['Tool','What it does','Tier','Owner','Versions','Used by'],x=>[el('span',x.name,'id'),x.description,x.risk_tier,x.owner_team,x.versions.map(v=>v.version+(v.deprecated?' (ends: '+v.notice+')':'')).join(', '),x.used_by.join(', ')||'nobody']],
+ collections:[['Collection','Contents','Owner','Documents','Updated'],x=>[x.name,x.sensitivity.replaceAll('_',' '),x.owner_team,x.documents,age(x.last_updated)]],
+ prompts:[['Prompt','Status','Added'],x=>[x.prompt,x.status,age(x.created_at)]],
+ templates:[['Template','What it is for','Needs',''],x=>[x.title,x.about,x.needs.join(', '),link('Use it','builder.html?template='+x.template)]]};
+let rows=[],latest=0;
+function draw(){const[head,line]=show[$('kind').value],q=$('find').value.toLowerCase(),found=rows.filter(r=>JSON.stringify(r).toLowerCase().includes(q));$('state').textContent=found.length+' of '+rows.length;$('list').replaceChildren(found.length?table(head,found.map(line)):el('p','Nothing matches.'))}
+async function open(){const mine=++latest;try{const r=await load($('kind').value);if(mine===latest){rows=r;draw()}}catch(e){$('state').textContent=e.message}}
+$('kind').onchange=open;$('find').oninput=draw;$('kind').value=new URLSearchParams(location.search).get('show')||'agents';open();
+</script>
+</body>
+</html>

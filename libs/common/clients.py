@@ -43,6 +43,7 @@ class Services:
         body: Any = None,
         headers: dict[str, str] | None = None,
         params: dict[str, str] | None = None,
+        timeout_s: float | None = None,
     ) -> httpx.Response:
         """The whole answer, for files. Everything else uses call."""
         try:
@@ -52,6 +53,7 @@ class Services:
                 json=body,
                 params=params or None,
                 headers={"Authorization": f"Bearer {token}"} | (headers or {}),
+                timeout=timeout_s or self._http.timeout,
             )
         except httpx.HTTPError as exc:
             raise PlatformError("UNAVAILABLE", f"{service.lower()} unavailable") from exc

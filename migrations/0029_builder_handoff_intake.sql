@@ -15,3 +15,7 @@ CREATE TABLE handoffs (
 SELECT enable_tenant_rls('handoffs');
 -- A run that works on a task from another agent keeps its narrower rights after a restart (ORCH-F10).
 ALTER TABLE runs ADD COLUMN tool_limits text[];
+-- What people decided, frozen for evals (TRUST-F12).
+ALTER TABLE eval_datasets DROP CONSTRAINT eval_datasets_kind_check;
+ALTER TABLE eval_datasets ADD CONSTRAINT eval_datasets_kind_check
+  CHECK (kind IN ('golden','adversarial','regression','synthetic','redteam','retrieval','decisions'));

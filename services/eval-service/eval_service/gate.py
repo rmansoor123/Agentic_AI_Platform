@@ -3,7 +3,7 @@
 from collections.abc import Collection
 from typing import Any
 
-LOWER_IS_BETTER = {"p95_latency_s", "median_latency_s", "cost_per_task_usd"}
+LOWER_IS_BETTER = {"p95_latency_s", "median_latency_s", "cost_per_task_usd", "protected_attribute_use"}
 # The least each risk tier must reach. A definition can ask for more, never for less.
 FLOORS: dict[str, dict[str, float]] = {
     "L0": {"valid_tool_args": 0.90},
@@ -65,11 +65,10 @@ def decide(
     if baseline:
         names = [*COMPARED, *(m for m in limits["hard"] if m not in COMPARED)]
         for metric in names:
-            if (
-                metric in metrics
-                and metric in baseline
-                and metrics[metric] < baseline[metric] - TOLERANCE[tier]
-            ):
+            if metric not in metrics or metric not in baseline:
+                continue
+            worse = baseline[metric] - metrics[metric]
+            if (-worse if metric in LOWER_IS_BETTER else worse) > TOLERANCE[tier]:
                 regressions.append({"metric": metric, "value": metrics[metric], "baseline": baseline[metric]})
         cost, before = metrics["cost_per_task_usd"], baseline["cost_per_task_usd"]
         if cost > before * (1 + COST_TOLERANCE):

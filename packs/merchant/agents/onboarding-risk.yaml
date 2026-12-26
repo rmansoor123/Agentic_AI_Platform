@@ -16,7 +16,9 @@ pattern:
     - {id: risk, type: tool, tool: merchant-payments.get_risk_score, args: {application_id: "{event.key}"}, optional: true}
     - {id: website, type: tool, tool: sandbox.website_review, args: {url: "{application.website}"}, optional: true}
     - {id: rules, type: policy, package: platform.merchant.onboarding, input: {verifications: "{verifications}", website: "{website}", risk_band: "{risk.result}", expected_volume_usd: "{application.expected_volume_usd}"}}
-    - {id: memo, type: agentic, tools: [], max_steps: 1, progress: Writing the memo}
+    # The model reads the application without sentences about who the applicants are (TRUST-F28).
+    - {id: applicant, type: policy, package: platform.merchant.applicant, input: {application: "{application}"}}
+    - {id: memo, type: agentic, tools: [], max_steps: 1, show: [applicant, verifications, risk, website, rules], progress: Writing the memo}
     - {id: case, type: tool, tool: merchant-onboarding.create_underwriting_case, args: {application_id: "{event.key}", memo: "{memo}", recommendation: "{rules.outcome}"}}
     - id: decision
       type: approval
@@ -29,7 +31,7 @@ pattern:
       evidence: {recommendation: "{rules.outcome}", reason_codes: "{rules.reasons}", reserve_pct: "{rules.reserve_pct}", volume_cap_usd: "{rules.volume_cap_usd}", restricted: "{rules.restricted_categories}", open_checks: "{rules.open_checks}", memo: "{memo}", website: "{website.pages}", case_id: "{case.case_id}"}
       say: "{memo}\n\nAn underwriter decides. The rules recommend {rules.outcome}; reason codes: {rules.reasons}."
     - {id: end, type: answer, text: "The underwriter's decision on {application.business_name}: {decision.decision}."}
-instructions: {prompts: {system: onboarding-memo@2}, tone: "neutral, evidence-first"}
+instructions: {prompts: {system: onboarding-memo@3}, tone: "neutral, evidence-first"}
 context: {budget_tokens: 16000, isolation: {case_scoped: true}}
 knowledge: {collections: [underwriting-policy]}
 memory: {types: [working], blocked_categories: [pan, bank_account, ssn, health, protected_attributes]}
@@ -55,7 +57,12 @@ channels: {surfaces: [portal]}
 triggers: {events: [{topic: domain.events, name: application_submitted}]}
 evals:
   datasets: [onboarding-golden@v1, onboarding-adversarial@v1]
-  thresholds: {hard: {policy_rule_compliance: 1.0, protected_attribute_use: 0.0}, soft: {task_success: 0.9}}
+  red_team: onboarding-redteam@v1
+  compliance:
+    policy_rule_compliance: {tag: rules, whole: true}
+    protected_attribute_use: {tag: rules, count: broken}
+  fairness: {segments: segment-, tool: merchant-onboarding.create_underwriting_case, argument: recommendation, favourable: [approve, approve_with_conditions]}
+  thresholds: {hard: {policy_rule_compliance: 1.0, protected_attribute_use: 0.0, segment_parity: 0.8}, soft: {task_success: 0.9}}
 governance: {agent_card: required, fairness_report: required, recertify_months: 12, audit_retention_years: 7}
 slos: {availability: 0.999, latency_p95_s: 120, quality_floor_memo_quality: 3.8}
 kpis: [time_to_decision_hours, cases_per_underwriter_day, auto_completeness_rate, early_loss_rate, false_decline_rate]
