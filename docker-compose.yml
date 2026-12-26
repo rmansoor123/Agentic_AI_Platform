@@ -164,6 +164,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://svc_finops:${DB_PW_FINOPS:?run make env}@postgres:5432/platform
       ALERT_KEY: ${ALERT_KEY:?run make env}
+      ALERTMANAGER_URL: http://alertmanager:9093
       LANGFUSE_URL: http://langfuse-web:3000
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}

@@ -1,5 +1,6 @@
 """Metrics, spending by team, and incidents (OBS-F04, F05, F06; OPS-F04). Reads what other services recorded."""
 
+import asyncio
 import csv
 import hmac
 import io
@@ -12,13 +13,13 @@ from common.audit import note
 from common.auth import Claims, require_claims
 from common.config import env
 from common.errors import PlatformError
-from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header, Query, Response
 from pydantic import BaseModel
 
 from finops_service import jobs
+from finops_service.incidents import record, tidy
 from finops_service.metrics import collect, render
 from finops_service.portfolio import portfolio
 
@@ -29,7 +30,9 @@ db: TenantDB
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db
     db = await TenantDB.connect(env("DATABASE_URL"))
+    tidying = asyncio.create_task(tidy(db))
     yield
+    tidying.cancel()
     await db.close()
 
 
@@ -100,20 +103,7 @@ async def alerts(body: AlertBatch, authorization: Annotated[str, Header()]) -> d
         if org not in orgs:
             continue
         async with db.tx(org) as conn:
-            await conn.execute(
-                "INSERT INTO incidents (org_id, incident_id, fingerprint, alert, severity, agent, summary, started_at, ended_at)"
-                " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id, fingerprint, started_at)"
-                " DO UPDATE SET ended_at=$9, summary=$7, updated_at=now()",
-                org,
-                new_id("inc"),
-                a.fingerprint,
-                a.labels["alertname"],
-                a.labels.get("severity", "warning"),
-                a.labels.get("agent"),
-                a.annotations.get("summary", a.labels["alertname"]),
-                a.startsAt,
-                a.endsAt if a.status == "resolved" else None,
-            )
+            await record(conn, org, a)
         kept += 1
     return {"recorded": kept}
 

@@ -5,14 +5,16 @@ import json
 import os
 from uuid import uuid4
 
+import asyncpg
 import httpx
 import pytest
 import yaml
+from finops_service.incidents import close_forgotten
 
 from tests.integration.test_bakery import talk
 from tests.integration.test_isolation import get
 from tests.integration.test_models import chat, owner  # noqa: F401
-from tests.integration.test_tools import REGISTRY, exchange, post, url, user_token
+from tests.integration.test_tools import PG, REGISTRY, exchange, post, url, user_token
 from tests.integration.test_trust import DEFINITION, SKIP, admin, verified_admin
 
 pytestmark = pytest.mark.integration
@@ -138,6 +140,52 @@ async def test_slow_answers_raise_an_alert_that_ends_when_they_stop(owner):  # n
     finally:
         await close(owner, version)
     await incident(name, "LatencySLOBreached", ended=True)
+
+
+@pytest.mark.req("OBS-F06")
+async def test_a_restart_does_not_open_the_same_incident_twice(owner):  # noqa: F811
+    name, labels = f"again-{uuid4().hex[:8]}", {"org": "org_demo", "alertname": "BudgetWarning"}
+
+    async def report(status, start, end="0001-01-01T00:00:00Z"):
+        alert = {
+            "status": status,
+            "labels": labels | {"agent": name},
+            "startsAt": start,
+            "endsAt": end,
+            "fingerprint": name,
+        }
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {os.environ['ALERT_KEY']}"}) as c:
+            assert (await c.post(FINOPS + "/v1/alerts", json={"alerts": [alert]})).status_code == 202
+
+    async def mine():
+        rows = (await get(FINOPS, "/v1/incidents", await admin())).json()
+        return [r["ended_at"] is None for r in rows if r["agent"] == name]
+
+    await report("firing", "2026-12-26T10:00:00Z")
+    await report("firing", "2026-12-26T10:30:00Z")  # the same alert, after a restart
+    assert await mine() == [True]
+    await report("resolved", "2026-12-26T10:30:00Z", "2026-12-26T11:00:00Z")
+    assert await mine() == [False]
+    await report("firing", "2026-12-26T12:00:00Z")  # a new occurrence
+    assert sorted(await mine()) == [False, True]
+
+    db = await asyncpg.connect(f"postgresql://svc_finops:{os.environ['DB_PW_FINOPS']}@{PG}")
+    try:
+        async with db.transaction():
+            await db.execute("SELECT set_config('app.org_id','org_demo',true)")
+            others = [
+                r["fingerprint"]
+                for r in await db.fetch("SELECT fingerprint FROM incidents WHERE fingerprint<>$1", name)
+            ]
+            assert await close_forgotten(db, others) == 0  # reported a moment ago
+            await owner.execute(
+                "UPDATE incidents SET updated_at=now() - interval '10 minutes' WHERE fingerprint=$1", name
+            )
+            assert await close_forgotten(db, [*others, name]) == 0  # old, but still known
+            assert await close_forgotten(db, others) == 1
+    finally:
+        await db.close()
+        await owner.execute("DELETE FROM incidents WHERE fingerprint=$1", name)
 
 
 @pytest.mark.req("TRUST-F30")

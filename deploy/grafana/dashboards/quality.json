@@ -107,7 +107,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "min(platform_agent_scorecard{metric=\"task_success\",agent=~\"$agent\"})",
+     "expr": "min(platform_agent_scorecard{metric=~\"task_success\",agent=~\"$agent\"})",
      "legendFormat": "",
      "instant": true,
      "range": false,
@@ -179,7 +179,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "min(platform_agent_scorecard{metric=\"compliance\",agent=~\"$agent\"})",
+     "expr": "min(platform_agent_scorecard{metric=~\".*_compliance\",agent=~\"$agent\"})",
      "legendFormat": "",
      "instant": true,
      "range": false,

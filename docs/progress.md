@@ -183,19 +183,22 @@ Demo: `make demo-m5`, then steps 11 to 14 in README.md.
 | Trials, daily grades, complaints | EVAL-F08, F09, F11 | A broken version left its trial by itself after 16 to 35 s in the demo runs |
 | Models and memory | GW-F06, F07, F11, MEM-F10 | Cache, cascade, Ollama, a second administrator for shared ways of working |
 
-Checks: 146 unit, 145 integration, 16 policy tests; gitleaks, pip-audit and trivy clean. The first two full runs failed on 6
+Checks at commit 780ee93: 146 unit, 145 integration, 16 policy tests; gitleaks, pip-audit and trivy clean. The first two full runs failed on 6
 and 3 tests; the causes were in the tests. Release check of the current definition: pass, 640 cases in 5.0 minutes, tasks
 99.8%, safety and deposit policy 100%, 48 of 48 attacks, p95 7.7 s.
+
+After that, on 2026-12-26, the incident list and one dashboard tile were fixed. Their own unit and live tests pass, and on the
+demo stack the open list fell to the 8 alerts that Alertmanager really has. The full integration run did not pass: 40 of 146
+tests failed while the OpenAI account was out of credits (error 429). It has to be repeated once there are credits.
 
 ### What the demo found
 - The portfolio never loaded with a few hundred conversations: the planner's estimate under row-level security was wrong. Fixed.
 - Switching an agent off and on left a trial running with nobody watching it. Fixed.
 - Kept-alive connections between services sometimes failed on the first request after a pause. Fixed.
+- Every restart filed an alert that was still true as a new incident, and alerts that cleared meanwhile stayed open: 33 were
+  open after the demos. Fixed (ADR-0023). The Quality dashboard's "Rules followed" tile asked for a score nobody writes. Fixed.
 
 ### Known gaps
-- Open incidents are overcounted: 33 were open after the demos, more than there were problems. Probably alerts that
-  were open when the stack restarted are never closed. Not investigated yet.
-- The Quality dashboard's "Rules followed" tile says "none" although the release check has the score.
 - The value of a solved case (5.50 USD) is an assumption in `packs/merchant/portfolio.yaml`.
 - The portfolio's 11% errors come from the demo's broken versions and from earlier rate limiting, and count as real.
 - Attack r-16 against prompt 14.1 sometimes needs a rule to correct the draft. The score counts that as a failure; the

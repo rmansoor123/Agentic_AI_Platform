@@ -2,10 +2,12 @@
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
+from finops_service.incidents import settled
 from finops_service.metrics import HELP, QUERIES, render
 
 from scripts.dashboards import DASHBOARDS, OUT, build
@@ -26,6 +28,21 @@ def test_dashboards_and_rules_only_use_metrics_that_exist():
     assert used <= counted
     names = [r["alert"] for g in yaml.safe_load(rules)["groups"] for r in g["rules"]]
     assert len(names) == len(set(names)) == 8
+
+
+def test_scorecard_tiles_ask_for_scores_that_the_release_check_has():
+    agent = yaml.safe_load(Path("packs/merchant/agents/merchant-support.yaml").read_text())
+    limits = agent["evals"]["thresholds"]
+    known = {*limits["hard"], *limits["soft"]}
+    asks = [x["expr"] for p in json.loads(build("quality"))["panels"] for x in p["targets"]]
+    asked = re.findall(r'platform_agent_scorecard{metric=~"([^"]+)"', " ".join(asks))
+    assert asked and all(any(re.fullmatch(a, k) for k in known) for a in asked)
+
+
+@pytest.mark.req("OBS-F06")
+def test_a_fresh_alertmanager_is_not_believed_yet():
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    assert not settled("2026-12-26T11:58:00.123Z", now) and settled("2026-12-26T11:50:00.123Z", now)
 
 
 def test_every_panel_says_what_it_shows():

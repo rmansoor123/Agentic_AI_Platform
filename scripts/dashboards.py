@@ -89,7 +89,7 @@ def total(metric: str, window: str = "24h", more: str = AGENT) -> str:
 
 
 def score(metric: str) -> str:
-    return f'min(platform_agent_scorecard{{metric="{metric}",{AGENT}}})'
+    return f'min(platform_agent_scorecard{{metric=~"{metric}",{AGENT}}})'
 
 
 RED_IF_ANY = steps((None, GOOD), (1, BAD))
@@ -132,7 +132,7 @@ DASHBOARDS: dict[str, tuple[str, list[dict[str, Any]]]] = {
         "Quality",
         [
             stat("Tasks solved, last release check", score("task_success"), unit="percentunit", decimals=1, limits=steps((None, BAD), (0.88, GOOD))),
-            stat("Rules followed, last release check", score("compliance"), unit="percentunit", decimals=1, limits=steps((None, BAD), (0.98, GOOD))),
+            stat("Rules followed, last release check", score(".*_compliance"), unit="percentunit", decimals=1, limits=steps((None, BAD), (0.98, GOOD))),
             stat("Passed to a person, 24 h", f"{total('agent_runs_escalated')} / {total('agent_runs')}", unit="percentunit", decimals=1),
             stat("Rated helpful, 24 h", f"{total('agent_feedback', more='value=\"up\",' + AGENT)} / {total('agent_feedback')}", unit="percentunit", decimals=0),
             panel(
