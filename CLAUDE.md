@@ -31,7 +31,7 @@
 - Prefer boring, well-documented components; follow the stack in section 3.
 
 ## Owner overrides (these win over the rules above)
-- 2026-12-26: the owner approved M6 after M5. Stop after M6 and ask before M7.
+- 2026-12-26: the owner approved M6 to M10 in one go and reviews after M10. Do not stop between milestones.
 
 ## Shared machine
 - Other projects run on this machine. Only stop containers and processes this project started.
