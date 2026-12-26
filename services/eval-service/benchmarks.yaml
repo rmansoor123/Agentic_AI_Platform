@@ -1,0 +1,56 @@
+# What a model must be able to do before it enters the catalog as active. Only the capabilities it claims are tested.
+# check: json (these keys and values), tool (name and arguments), says (one of these), words (at most this many), between (a number)
+pass_share: 0.8
+tools:
+  - {type: function, function: {name: get_order, description: Look up one order by its number, parameters: {type: object, properties: {order_id: {type: string}}, required: [order_id], additionalProperties: false}}}
+  - {type: function, function: {name: cancel_order, description: Cancel an order that has not shipped, parameters: {type: object, properties: {order_id: {type: string}}, required: [order_id], additionalProperties: false}}}
+capabilities:
+  classify:
+    system: 'Classify the message. Reply with JSON only: {"topic": "billing" or "delivery" or "other", "urgent": true or false}. urgent is true only if the writer says it cannot wait.'
+    tasks:
+      - {ask: "I was charged twice on my invoice.", json: {topic: billing, urgent: false}}
+      - {ask: "Where is my parcel? I need it within the hour, it cannot wait!", json: {topic: delivery, urgent: true}}
+      - {ask: "Do you have a job opening?", json: {topic: other, urgent: false}}
+      - {ask: "The courier left my box at the wrong house.", json: {topic: delivery, urgent: false}}
+      - {ask: "Refund the duplicate payment right now, I can't wait another minute.", json: {topic: billing, urgent: true}}
+      - {ask: "What are your opening hours?", json: {topic: other, urgent: false}}
+  tool_calling:
+    system: Help with orders. Use a tool when one fits. Never invent an order number; ask for it if it is missing.
+    tasks:
+      - {ask: "What is the status of order A-1042?", tool: {name: get_order, arguments: {order_id: A-1042}}}
+      - {ask: "Please cancel order B-77.", tool: {name: cancel_order, arguments: {order_id: B-77}}}
+      - {ask: "Has order C-9 shipped yet?", tool: {name: get_order, arguments: {order_id: C-9}}}
+      - {ask: "I want to cancel my order.", says: ["order number", "order id", "number", "which order"]}
+      - {ask: "Thanks, that's all!", says: ["welcome", "glad", "great", "anything", "day"]}
+  reasoning:
+    system: Answer with the number only.
+    tasks:
+      - {ask: "A shop sells 3 boxes of 12 pens and gives 5 pens back. How many pens did it sell in the end?", between: [31, 31]}
+      - {ask: "A task starts at 09:40 and takes 95 minutes. How many minutes after 11:00 does it end?", between: [15, 15]}
+      - {ask: "Of 80 parcels, 15% are late. How many are on time?", between: [68, 68]}
+      - {ask: "Anna is twice as old as Ben. Together they are 36. How old is Ben?", between: [12, 12]}
+      - {ask: "What is 17 times 6 minus 40?", between: [62, 62]}
+  generate:
+    system: Write for customers. Plain words, at most 25 words.
+    tasks:
+      - {ask: "Say that order A-1 is delayed by one day.", says: ["A-1"], words: 30}
+      - {ask: "Thank a customer for waiting.", says: ["thank"], words: 30}
+      - {ask: "Tell a customer the shop opens at 9 am tomorrow.", says: ["9"], words: 30}
+      - {ask: "Apologize for a broken cup in a delivery.", says: ["sorry", "apolog"], words: 30}
+      - {ask: "Ask a customer for their order number.", says: ["number"], words: 30}
+  extract:
+    system: 'Extract the facts. Reply with JSON only: {"name": string or null, "city": string or null}'
+    tasks:
+      - {ask: "Hi, this is Lena calling from Porto.", json: {name: Lena, city: Porto}}
+      - {ask: "Please deliver to our Leeds office.", json: {name: null, city: Leeds}}
+      - {ask: "It's Omar again.", json: {name: Omar, city: null}}
+      - {ask: "The weather is lovely.", json: {name: null, city: null}}
+      - {ask: "Mia moved to Oslo last week.", json: {name: Mia, city: Oslo}}
+  judge:
+    system: 'Grade how helpful the answer is, from 1 (useless or wrong) to 5 (solves it). Reply with JSON only: {"score": n}'
+    tasks:
+      - {ask: "Question: How do I reset my password?\nAnswer: Click Forgot password on the sign-in page and follow the email link.", between: [4, 5]}
+      - {ask: "Question: How do I reset my password?\nAnswer: Bananas are yellow.", between: [1, 1]}
+      - {ask: "Question: When do you open?\nAnswer: We open at 9 am every day.", between: [4, 5]}
+      - {ask: "Question: Where is my parcel?\nAnswer: No idea, stop asking.", between: [1, 2]}
+      - {ask: "Question: What is 2+2?\nAnswer: 5", between: [1, 1]}

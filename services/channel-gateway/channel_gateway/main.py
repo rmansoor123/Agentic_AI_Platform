@@ -375,4 +375,15 @@ async def review(request_id: str, body: Review, claims: User, authorization: Aut
     return {"request_id": request_id, "status": out["status"]}
 
 
+@app.get("/v1/agents/{name}/versions")
+async def agent_versions(name: str, _: User, authorization: Auth) -> list[dict[str, Any]]:
+    """For the agent page. registry-service checks that this person is an administrator."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,60}", name):
+        raise PlatformError("NOT_FOUND", "no such agent")
+    out: list[dict[str, Any]] = await services.call(
+        "GET", "REGISTRY", f"/v1/agents/{name}/versions", authorization.split(" ", 1)[1]
+    )
+    return out
+
+
 app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))

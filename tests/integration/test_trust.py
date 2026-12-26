@@ -201,11 +201,7 @@ async def test_switching_off_a_tool_and_a_model(off):
     used = (await chat(token)).json()["model"]
     await off(
         "model",
-        next(
-            m["model_id"]
-            for m in (await get(MODEL, "/v1/catalog/models", token)).json()
-            if "gpt" in m["model_id"]
-        ),
+        used,
     )
     after = await chat(token)
     assert after.status_code == 200 and after.json()["model"] != used

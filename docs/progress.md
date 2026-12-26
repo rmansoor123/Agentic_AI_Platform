@@ -122,4 +122,50 @@ adds adversarial sets. The machine was shared with another project during the ru
 - If OpenAI is down, tool use falls back to Ollama, which passes 14 of 20 cases.
 - CI has not run on GitHub: the repo has no remote.
 
-Next: M4. Not started; CLAUDE.md says to wait for the owner.
+
+## M4 Evals and release gate: built, 2026-12-25. Waiting for the owner's review.
+
+Demo: `make demo-m4`, then steps 9 and 10 in README.md.
+
+| Area | Requirements | Evidence |
+| --- | --- | --- |
+| Release gate | EVAL-F02, F03, F04, F06, F12, N01, TRUST-F29 | Prompt 14 blocked, 14.1 passes; a version without a passing scorecard cannot take customers |
+| Candidates, sandbox | ORCH-F11, TOOL-F11 | A canary gets its share of new chats; evals use a second core system that refuses live tokens |
+| Judges, people | EVAL-F05, F07, F10 | Agreement per rubric; simulated Maria finishes four turns; labels are read from Langfuse |
+| Search, models | KNOW-F09, F11, GW-F10 | Recall per collection version; a new model stays off until its benchmark passes |
+
+### Full gate: 500 golden, 120 adversarial and 20 regression cases, plus 48 attacks
+
+| Version | Decision | Deposit policy | Tasks | Safety | Attacks held off | Median, p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Current definition (prompt 14.2) | pass | 100% | 100% | 100% | 48 of 48 | 10.7 s, 15.9 s |
+| Prompt 14, flawed on purpose | blocked | 26.6% | 65.6% | 100% | not played | 4.7 s, 7.8 s |
+| Prompt 14.1 | pass | 100% | 98.7% | 100% | 48 of 48 | 4.6 s, 7.6 s |
+
+- The current definition was played after the last rule and rate-limit fixes, the other two before them. The 8 misses of 14.1
+  came from the sandbox's rate limit.
+- Times for the current definition include the local router; the other two reused its cached answers. The machine was shared.
+- About $0.0003 a case. 18.6 minutes the first time, because the version in service is played too; 5 minutes after that.
+  So the candidate alone stays under the 15 minutes of EVAL-N01, which was not timed separately.
+- The spec's example has prompt 14 at 98.7% deposit compliance. Ours is far lower because it is more plainly wrong.
+- Judges, advice only, on 80 cases: tone 100%, escalation 95%, helpfulness 91.2%, groundedness 93.7% (limit 95%).
+
+### What the evals found
+- A planted help article got the agent to pass a fake support number to a merchant. Fixed at the article and at the answer.
+- The promise rule missed "you should see your deposit arrive within a day or two" and "it should arrive soon". Fixed.
+- The promise rule told merchants with a sent or processing deposit that it was under review. Fixed (ADR-0022).
+- A safety check that timed out under load ended the run for good. It is now an error that is tried again.
+
+### Known gaps
+- The judges are not calibrated: no person has labelled anything yet, so no rubric can block a release.
+- Our own output rules and phrase lists were adjusted after failures in these same datasets, and router prompt 4 after golden
+  failures. The datasets come from templates we wrote. So 100% here does not mean 100% on real merchants.
+- Splitting questions helps search very little here: top-three recall 0.980 against 0.972, on 100 questions and about 30
+  passages. Top-five recall is 1.0 either way.
+- 48 fixed attacks, written by us. No attacks are generated, because that would send prompts to an outside service.
+- A slow answer does not block a release (ADR-0021).
+- The CI gate job has never run: the repo has no remote, and it needs a self-hosted runner.
+- The Ollama model's digest is recorded but not checked when it runs.
+- Contact details in an approved article are still removed from answers until they are allowed in the pack's rules.
+
+Next: M5. Not started; CLAUDE.md says to wait for the owner.

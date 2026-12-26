@@ -13,3 +13,31 @@ jobs:
       - run: make ci
       - name: container scan
         run: make scan-image
+  # A prompt, agent, tool-grant or code change must pass the evals before it can merge (EVAL-F06, TRUST-F29).
+  # Needs a runner with Docker (18 GB), Ollama with qwen2.5:7b, and the OPENAI_API_KEY secret: see ADR-0021.
+  # Mark this job as a required check in the repository's branch protection, or a failure will not block the merge.
+  release-gate:
+    needs: ci
+    runs-on: [self-hosted, agent-platform]
+    timeout-minutes: 45
+    # Pull requests from forks never run here: they could read the key or use the runner.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    concurrency: {group: release-gate, cancel-in-progress: false}
+    env: {OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: start a clean stack on the version in service
+        run: make env && make gate-stack
+      - name: red team, evals and comparison
+        timeout-minutes: 30   # the candidate alone takes under 15 (EVAL-N01); the first run also plays the version in service
+        run: make gate-ci
+      - name: search quality
+        run: make gate-retrieval
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: eval-reports, path: reports/}
+      - name: clean up
+        if: always()
+        run: make gate-down

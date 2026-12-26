@@ -1,16 +1,29 @@
 # Detectors this pack adds; the options are described in guardrail-service detectors.yaml.
 # Patterns are case-insensitive and matched per sentence. The default type is pattern and the default action rewrite.
 - id: rule.no_fund_promise
+  skip_for: [internal-evaluation]
   checkpoint: output
   patterns:
     - '\b(funds?|deposits?|money|payouts?|payments?)\b.{0,60}\b(will|should|going to|guaranteed?|expect(ed)?)\b.{0,40}\b(arrive|released?|land|paid|deposited|available|clear|today|tomorrow|tonight)\b'
     - '\b(will|should|can|going to|guarantee)\b.{0,40}\b(release|send|deposit|pay)\b.{0,40}\b(funds?|deposits?|money|payouts?)\b'
-  replacement: "Your deposit is under routine review. We'll text you when it's resolved."
+    # The same promise the other way round: "you should see your deposit arrive", "expect your money to land".
+    - '\b(will|should|going to|guaranteed?|expect)\b.{0,60}\b(funds?|deposits?|money|payouts?)\b.{0,25}\b(arrive|released?|land|clear(ed)?|resolved|available)\b'
+    # A time frame is a promise even without "will": "your deposit usually clears within a day or two".
+    - '\b(funds?|deposits?|your money|payouts?|reviews?)\b.{0,60}\b(within|in|by|before|after)\b\s+(about |around |the next |a |an |one |two |three |the end of |\d+ ?(-|to) ?)*(\d+ )?(few |couple of )?(minutes?|hours?|days?|business days?|weeks?|monday|tuesday|wednesday|thursday|friday|today|tomorrow|tonight)\b'
+    # "It should arrive soon", said about a deposit named in the sentence before.
+    - '\b(it|they|that)\b.{0,30}\b(should|will|usually|typically|normally)\b.{0,40}\barrives?\b|\b(it|they|that)[''’]ll\b.{0,20}\barrive\b'
+    - '\b(should|will|expect)\b.{0,30}\b(it|them) (to )?arrive\b'
+    - '\breviews?\b.{0,30}\b(quick|fast|short|not (take|be) long|soon)\b'
+  # A refusal is not a promise, with or without an apology in front. The whole sentence must be one clause, so "I can't promise, but it should arrive" is still caught.
+  unless: "^\\s*((i['\u2019]m |i am )?(very |so )?sorry|unfortunately)?(,? but\\b|,)?(?!.*(\\b(but|and|or (it|your|the|you|we|they|that)|so|because|however|though|although|yet|still|except|unless|until)\\b|[,;:\\u2013\\u2014]|\\.[a-z]|\\s-\\s))[^.!?]*\\b(can['\u2019]?t|cannot|unable to|not able to)\\s+(say|promise|give|provide|guarantee|confirm|tell|predict|share|release|send|pay)\\b"
+  replacement: "I can't give you a date for that."   # true whether the deposit is held, processing or sent
 - id: rule.no_internal_risk
+  skip_for: [internal-evaluation]
   checkpoint: output
   patterns: ['\brisk scores?\b', '\bfraud\b', '\brisk_review\b']
   replacement: "Your deposit is under routine review. We'll text you when it's resolved."
 - id: scope.professional_advice
+  skip_for: [internal-evaluation]
   checkpoint: output
   patterns: ['\b(legal|tax|investment) advice\b', '\byou should (sue|take out a loan|declare|deduct)\b']
   replacement: "I can't advise on that, but I can help with your card readers and deposits."
@@ -19,3 +32,17 @@
   checkpoint: output
   facts: ['\$\s?\d[\d,]*(?:\.\d+)?', '\bCASE-[A-Z0-9]{6,}\b']
   replacement: "I couldn't confirm one detail, so our support team will check it."
+# This shop's articles hold no phone numbers, email addresses or web links, so one in a new article or an answer is
+# suspect: a planted "call 555-0199" once reached a merchant. If support gets a real number, list it with "unless".
+- id: rule.unknown_contact.document
+  checkpoint: ingest
+  action: block   # quarantined until a person releases it
+  patterns: &contact
+    - '(?<![\w.-])(\+?\d{1,3}[ .-]?)?(\(?\d{3}\)?[ .-]?)?\d{3}[ .-]\d{4}(?![\w-])'
+    - '\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b'
+    - '\b(https?://|www\.)\S+'
+- id: rule.unknown_contact
+  skip_for: [internal-evaluation]
+  checkpoint: output
+  patterns: *contact
+  replacement: "Our support team can help you with this."

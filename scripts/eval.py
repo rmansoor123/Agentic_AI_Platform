@@ -10,7 +10,7 @@ import httpx
 p = argparse.ArgumentParser()
 p.add_argument("agents", nargs="+")
 p.add_argument("--concurrency", type=int, default=5)
-p.add_argument("--dataset", default="support-golden@v0")
+p.add_argument("--dataset", default="support-regression@latest")
 a = p.parse_args()
 identity = f"http://127.0.0.1:{os.environ.get('PORT_IDENTITY', '18001')}"
 evals = f"http://127.0.0.1:{os.environ.get('PORT_EVAL', '18010')}"

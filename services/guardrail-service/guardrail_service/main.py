@@ -106,4 +106,7 @@ async def check(body: CheckRequest, claims: Annotated[Claims, Depends(require_cl
             json.dumps(findings),
             result.latency_ms,
         )
+    if any(f.get("closed") for f in findings):
+        # Nothing passes, but the content was not found to be bad: the caller may try again.
+        raise PlatformError("UNAVAILABLE", "a safety check could not finish")
     return result

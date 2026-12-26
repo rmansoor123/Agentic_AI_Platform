@@ -130,6 +130,14 @@ async def register(body: VersionIn, claims: Admin, authorization: Auth) -> dict[
     return out
 
 
+# The agent takes its owner and risk tier from the version in service. A candidate changes neither.
+ADOPT = (
+    "UPDATE agents a SET owner_team=v.definition->'metadata'->>'owner_team', accountable_user=v.definition->'metadata'->>'accountable_user',"
+    " cost_center=v.definition->'metadata'->>'cost_center', risk_tier=v.definition->'risk'->>'tier', updated_at=now()"
+    " FROM agent_versions v WHERE v.version_id=$1 AND (a.org_id, a.agent_id) = (v.org_id, v.agent_id)"
+)
+
+
 async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
     try:
         meta = Metadata.model_validate(body.definition.get("metadata"))
@@ -147,8 +155,7 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
     async with db.tx(claims.org_id) as conn:
         agent_id = await conn.fetchval(
             "INSERT INTO agents (org_id, agent_id, name, owner_team, accountable_user, cost_center, risk_tier)"
-            " VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, name) DO UPDATE SET owner_team=$4,"
-            " accountable_user=$5, cost_center=$6, risk_tier=$7, updated_at=now() RETURNING agent_id",
+            " VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, name) DO UPDATE SET updated_at=now() RETURNING agent_id",
             claims.org_id,
             new_id("agt"),
             meta.name,
@@ -178,6 +185,7 @@ async def save_version(body: VersionIn, claims: Claims) -> dict[str, Any]:
             body.bypass_reason is not None,
         )
         if body.bypass_reason:
+            await conn.execute(ADOPT, version_id)
             await note(
                 conn, claims, "evals.bypassed", {"version_id": version_id, "reason": body.bypass_reason}
             )
@@ -225,6 +233,7 @@ async def traffic(version_id: str, body: Traffic, claims: Admin) -> dict[str, An
                 "UPDATE agent_versions SET stage='live', live_at=now(), updated_at=now() WHERE version_id=$1"
             )
             await conn.execute(change, version_id)
+            await conn.execute(ADOPT, version_id)
         elif body.percent:
             change = "UPDATE agent_versions SET canary_percent=$2, updated_at=now() WHERE version_id=$1"
             await conn.execute(change, version_id, body.percent)
@@ -381,7 +390,7 @@ async def version(
     """Every gateway asks this on every call, so a revoked or switched-off agent stops at once."""
     async with db.tx(claims.org_id) as conn:
         v = await conn.fetchrow(
-            "SELECT v.version_id, v.semver, v.definition, a.agent_id, a.name, a.risk_tier FROM agent_versions v"  # noqa: S608
+            "SELECT v.version_id, v.semver, v.definition, a.agent_id, a.name, v.definition->'risk'->>'tier' AS risk_tier FROM agent_versions v"  # noqa: S608
             " JOIN agents a USING (org_id, agent_id) JOIN agent_identities i USING (org_id, version_id)"
             f" WHERE v.version_id=$1 AND {USABLE}",
             version_id,

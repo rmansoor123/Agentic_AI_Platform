@@ -137,7 +137,7 @@ async def test_provider_outage_falls_back_within_the_request(owner):
         "INSERT INTO model_catalog (org_id, model_id, provider, tier, capabilities, residency, allowed_uses, priority)"
         " VALUES ('org_demo', 'down-model', 'openai', 'mid', '{tool_calling}', '{US}', '{merchant_confidential}', 1)"
     )
-    await owner.execute("UPDATE model_catalog SET status='off' WHERE model_id='gpt-4o-mini'")
+    await owner.execute("UPDATE model_catalog SET status='retired' WHERE model_id='gpt-4o-mini'")
     try:
         r, meta = await chat(await agent_token(), "Reply with the word ok.", "tool_calling", "mid")
         assert r.status_code == 200, r.text

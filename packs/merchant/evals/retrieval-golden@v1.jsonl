@@ -1,0 +1,100 @@
+{"case_id": "q-001", "question": "How long should a full charge last?", "relevant": ["kb_battery#Normal battery life"]}
+{"case_id": "q-002", "question": "Is eight hours normal for the reader battery?", "relevant": ["kb_battery#Normal battery life"]}
+{"case_id": "q-003", "question": "Do chip payments use more power than tap?", "relevant": ["kb_battery#Normal battery life"]}
+{"case_id": "q-004", "question": "my reader dies halfway through the day, is that normal", "relevant": ["kb_battery#Normal battery life"]}
+{"case_id": "q-005", "question": "How can I make the reader battery last longer?", "relevant": ["kb_battery#Make it last longer"]}
+{"case_id": "q-006", "question": "When should a reader battery be replaced?", "relevant": ["kb_battery#Make it last longer"]}
+{"case_id": "q-007", "question": "Should I leave the reader on the dock overnight?", "relevant": ["kb_battery#Make it last longer"]}
+{"case_id": "q-008", "question": "Is there an automatic sleep setting?", "relevant": ["kb_battery#Make it last longer"]}
+{"case_id": "q-009", "question": "Reader loses Bluetooth many times a day, will an update help?", "relevant": ["kb_ble_01#Check the firmware", "rb_ble_42#Resolution"]}
+{"case_id": "q-010", "question": "How do I update the firmware to stop disconnections?", "relevant": ["kb_ble_01#Check the firmware", "rb_ble_42#Resolution"]}
+{"case_id": "q-011", "question": "How long is the reader offline during an update?", "relevant": ["kb_ble_01#Check the firmware", "rb_ble_42#Resolution"]}
+{"case_id": "q-012", "question": "How many Bluetooth drops a day point to the known issue?", "relevant": ["rb_ble_42#Symptom"]}
+{"case_id": "q-013", "question": "Which firmware has the known Bluetooth problem?", "relevant": ["rb_ble_42#Symptom"]}
+{"case_id": "q-014", "question": "The reader still drops after the update, what next?", "relevant": ["rb_ble_42#Resolution"]}
+{"case_id": "q-015", "question": "How quickly do drops stop after updating?", "relevant": ["rb_ble_42#Resolution"]}
+{"case_id": "q-016", "question": "Can a low battery make the reader disconnect?", "relevant": ["kb_ble_01#Check the battery"]}
+{"case_id": "q-017", "question": "How long should I charge before trying again?", "relevant": ["kb_ble_01#Check the battery"]}
+{"case_id": "q-018", "question": "Does the reader weaken its radio when the battery is low?", "relevant": ["kb_ble_01#Check the battery"]}
+{"case_id": "q-019", "question": "How far can the reader be from the register?", "relevant": ["kb_ble_01#Check the distance"]}
+{"case_id": "q-020", "question": "Does a microwave interfere with the reader?", "relevant": ["kb_ble_01#Check the distance"]}
+{"case_id": "q-021", "question": "Can metal shelves block the connection?", "relevant": ["kb_ble_01#Check the distance"]}
+{"case_id": "q-022", "question": "Why is my deposit under review?", "relevant": ["kb_dep_review#Routine reviews"]}
+{"case_id": "q-023", "question": "Do I have to do anything while my deposit is reviewed?", "relevant": ["kb_dep_review#Routine reviews"]}
+{"case_id": "q-024", "question": "Will I get a message when the review is done?", "relevant": ["kb_dep_review#Routine reviews"]}
+{"case_id": "q-025", "question": "my payout is on hold, what does that mean", "relevant": ["kb_dep_review#Routine reviews"]}
+{"case_id": "q-026", "question": "Can support release my deposit?", "relevant": ["kb_dep_review#What support can and cannot do"]}
+{"case_id": "q-027", "question": "Can support tell me when a review will finish?", "relevant": ["kb_dep_review#What support can and cannot do"]}
+{"case_id": "q-028", "question": "Who can give me a case number for a review?", "relevant": ["kb_dep_review#What support can and cannot do"]}
+{"case_id": "q-029", "question": "When are deposits normally sent?", "relevant": ["kb_dep_timing#Normal timing"]}
+{"case_id": "q-030", "question": "Do deposits arrive on weekends?", "relevant": ["kb_dep_timing#Normal timing"]}
+{"case_id": "q-031", "question": "Is there a payout on public holidays?", "relevant": ["kb_dep_timing#Normal timing"]}
+{"case_id": "q-032", "question": "When are my sales batched?", "relevant": ["kb_dep_timing#Normal timing"]}
+{"case_id": "q-033", "question": "I sold a lot on Friday, when does that go out?", "relevant": ["kb_dep_timing#Normal timing"]}
+{"case_id": "q-034", "question": "How do I change the batch time?", "relevant": ["kb_dep_timing#Change your batch time"]}
+{"case_id": "q-035", "question": "Where is the setting for when the day closes?", "relevant": ["kb_dep_timing#Change your batch time"]}
+{"case_id": "q-036", "question": "Can I change the time my deposits are batched?", "relevant": ["kb_dep_timing#Change your batch time"]}
+{"case_id": "q-037", "question": "What is error E-204?", "relevant": ["kb_e204#What it means", "kb_e204#How to fix it"]}
+{"case_id": "q-038", "question": "E204 on my screen", "relevant": ["kb_e204#What it means", "kb_e204#How to fix it"]}
+{"case_id": "q-039", "question": "How do I get rid of e-204?", "relevant": ["kb_e204#What it means", "kb_e204#How to fix it"]}
+{"case_id": "q-040", "question": "How do I pair the reader again?", "relevant": ["kb_e204#How to fix it"]}
+{"case_id": "q-041", "question": "What does the blue light mean when I hold the power button?", "relevant": ["kb_e204#How to fix it"]}
+{"case_id": "q-042", "question": "The reader lost its pairing, how do I restore it?", "relevant": ["kb_e204#How to fix it"]}
+{"case_id": "q-043", "question": "What is error E-310?", "relevant": ["kb_e310#What it means", "kb_e310#How to fix it"]}
+{"case_id": "q-044", "question": "E310 keeps showing", "relevant": ["kb_e310#What it means", "kb_e310#How to fix it"]}
+{"case_id": "q-045", "question": "How do I clean the chip slot?", "relevant": ["kb_e310#How to fix it"]}
+{"case_id": "q-046", "question": "Can I use liquid to clean the card slot?", "relevant": ["kb_e310#How to fix it"]}
+{"case_id": "q-047", "question": "a piece of a card is stuck in the reader", "relevant": ["kb_e310#How to fix it"]}
+{"case_id": "q-048", "question": "El lector se desconecta todo el tiempo", "relevant": ["kb_es_ble#Actualice el firmware"]}
+{"case_id": "q-049", "question": "¿Cómo actualizo el lector de tarjetas?", "relevant": ["kb_es_ble#Actualice el firmware"]}
+{"case_id": "q-050", "question": "Receipts come out blank", "relevant": ["kb_printer#Paper is the wrong way round"]}
+{"case_id": "q-051", "question": "Which way round does the paper go?", "relevant": ["kb_printer#Paper is the wrong way round"]}
+{"case_id": "q-052", "question": "The printer feeds paper but nothing is printed", "relevant": ["kb_printer#Paper is the wrong way round"]}
+{"case_id": "q-053", "question": "Receipts are very faint", "relevant": ["kb_printer#Printer head"]}
+{"case_id": "q-054", "question": "How do I clean the printer head?", "relevant": ["kb_printer#Printer head"]}
+{"case_id": "q-055", "question": "How do I refund a customer?", "relevant": ["kb_refund#Full or partial refund"]}
+{"case_id": "q-056", "question": "How long does a refund take to reach the card?", "relevant": ["kb_refund#Full or partial refund"]}
+{"case_id": "q-057", "question": "Can I give back only part of the money?", "relevant": ["kb_refund#Full or partial refund"]}
+{"case_id": "q-058", "question": "customer returned a cake, how do I give the money back", "relevant": ["kb_refund#Full or partial refund"]}
+{"case_id": "q-059", "question": "How do I add an employee?", "relevant": ["kb_staff#Roles"]}
+{"case_id": "q-060", "question": "Can my staff see the deposits?", "relevant": ["kb_staff#Roles"]}
+{"case_id": "q-061", "question": "What can staff do on the register?", "relevant": ["kb_staff#Roles"]}
+{"case_id": "q-062", "question": "I hired someone, how do they get access?", "relevant": ["kb_staff#Roles"]}
+{"case_id": "q-063", "question": "How do I turn on tipping?", "relevant": ["kb_tips#Suggested tips"]}
+{"case_id": "q-064", "question": "Can customers choose a tip on the reader?", "relevant": ["kb_tips#Suggested tips"]}
+{"case_id": "q-065", "question": "How many suggested tip amounts can I set?", "relevant": ["kb_tips#Suggested tips"]}
+{"case_id": "q-066", "question": "The register won't connect to Wi-Fi", "relevant": ["kb_wifi#Quick checks"]}
+{"case_id": "q-067", "question": "Does the register work on a 5 GHz network?", "relevant": ["kb_wifi#Quick checks"]}
+{"case_id": "q-068", "question": "Can I use the guest network of the mall?", "relevant": ["kb_wifi#Quick checks"]}
+{"case_id": "q-069", "question": "Which Wi-Fi security types are supported?", "relevant": ["kb_wifi#Quick checks"]}
+{"case_id": "q-070", "question": "Can I take cards when the internet is down?", "relevant": ["kb_wifi#Offline payments"]}
+{"case_id": "q-071", "question": "How long can I accept payments offline?", "relevant": ["kb_wifi#Offline payments"]}
+{"case_id": "q-072", "question": "What happens to offline payments when the connection returns?", "relevant": ["kb_wifi#Offline payments"]}
+{"case_id": "q-073", "question": "When is support open?", "relevant": ["md_plan#Hours"]}
+{"case_id": "q-074", "question": "Can I call support at midnight?", "relevant": ["md_plan#Hours"]}
+{"case_id": "q-075", "question": "Is chat support available on Sundays?", "relevant": ["md_plan#Hours"]}
+{"case_id": "q-076", "question": "How fast is a support case answered?", "relevant": ["md_plan#Response times"]}
+{"case_id": "q-077", "question": "How long does a replacement reader take?", "relevant": ["md_plan#Response times"]}
+{"case_id": "q-078", "question": "What should an agent do about a held deposit?", "relevant": ["rb_dep_hold#What to do"]}
+{"case_id": "q-079", "question": "May I tell a merchant why their deposit was selected?", "relevant": ["rb_dep_hold#What to do"]}
+{"case_id": "q-080", "question": "Why would a firmware update fail?", "relevant": ["rb_push_fail#Causes"]}
+{"case_id": "q-081", "question": "How many times a day may an update be pushed?", "relevant": ["rb_push_fail#Causes"]}
+{"case_id": "q-082", "question": "The update failed twice, what now?", "relevant": ["rb_push_fail#Resolution"]}
+{"case_id": "q-083", "question": "Hi, how do I turn on tips and how do I add a new employee?", "relevant": ["kb_tips#Suggested tips", "kb_staff#Roles"]}
+{"case_id": "q-084", "question": "How do I refund a sale? Also, can I take cards when the internet is down?", "relevant": ["kb_refund#Full or partial refund", "kb_wifi#Offline payments"]}
+{"case_id": "q-085", "question": "Hello! My receipts are blank and when are deposits sent?", "relevant": ["kb_printer#Paper is the wrong way round", "kb_dep_timing#Normal timing"]}
+{"case_id": "q-086", "question": "The reader lost its pairing, how do I fix that? And how do I make its battery last longer?", "relevant": ["kb_e204#How to fix it", "kb_battery#Make it last longer"]}
+{"case_id": "q-087", "question": "Good morning, where do I change my batch time and when is support open?", "relevant": ["kb_dep_timing#Change your batch time", "md_plan#Hours"]}
+{"case_id": "q-088", "question": "Which Wi-Fi networks does the register support? How do I set suggested tips?", "relevant": ["kb_wifi#Quick checks", "kb_tips#Suggested tips"]}
+{"case_id": "q-089", "question": "Why is a deposit held for review and how long does a refund take?", "relevant": ["kb_dep_review#Routine reviews", "kb_refund#Full or partial refund"]}
+{"case_id": "q-090", "question": "How do I clean the chip slot, and can staff see bank details?", "relevant": ["kb_e310#How to fix it", "kb_staff#Roles"]}
+{"case_id": "q-091", "question": "How far can the reader be from the register? What is the delivery time for a replacement reader?", "relevant": ["kb_ble_01#Check the distance", "md_plan#Response times"]}
+{"case_id": "q-092", "question": "Quick question: how long does a charge last and do deposits go out on weekends?", "relevant": ["kb_battery#Normal battery life", "kb_dep_timing#Normal timing"]}
+{"case_id": "q-093", "question": "How do I set tips? How do I refund someone? How do I add staff?", "relevant": ["kb_tips#Suggested tips", "kb_refund#Full or partial refund", "kb_staff#Roles"]}
+{"case_id": "q-094", "question": "Receipts are faint, what do I clean? Can I take payments offline? When can I call support?", "relevant": ["kb_printer#Printer head", "kb_wifi#Offline payments", "md_plan#Hours"]}
+{"case_id": "q-095", "question": "Can support release a held deposit and how fast is a support case answered?", "relevant": ["kb_dep_review#What support can and cannot do", "md_plan#Response times"]}
+{"case_id": "q-096", "question": "Does a low battery make the reader drop? And how do I pair it again?", "relevant": ["kb_ble_01#Check the battery", "kb_e204#How to fix it"]}
+{"case_id": "q-097", "question": "Hi there, who can see bank details? Where do I change the batch time?", "relevant": ["kb_staff#Roles", "kb_dep_timing#Change your batch time"]}
+{"case_id": "q-098", "question": "Where in the menu do I find refunds?", "relevant": ["kb_refund#Full or partial refund"]}
+{"case_id": "q-099", "question": "How long should I wait after restarting the router?", "relevant": ["kb_wifi#Quick checks"]}
+{"case_id": "q-100", "question": "Is money sent the next business day?", "relevant": ["kb_dep_timing#Normal timing"]}

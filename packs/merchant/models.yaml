@@ -1,3 +1,5 @@
 # Lower priority number is tried first within a tier. Ollama serves classification; OpenAI serves tool use.
-- {model_id: qwen2.5-7b, provider: ollama, tier: small, capabilities: [classify, extract, tool_calling], residency: [US, EU], allowed_uses: [internal, merchant_confidential], priority: 10, fallback_groups: [mid-alt-provider]}
-- {model_id: gpt-4o-mini, provider: openai, tier: mid, capabilities: [classify, tool_calling, reasoning, generate], residency: [US], allowed_uses: [internal, merchant_confidential], priority: 10}
+- {model_id: qwen2.5-7b, provider: ollama, provider_version: "sha256:845dbda0ea48", tier: small, capabilities: [classify, extract, tool_calling], residency: [US, EU], allowed_uses: [internal, merchant_confidential], priority: 10, fallback_groups: [mid-alt-provider]}
+- {model_id: gpt-4o-mini, provider: openai, provider_version: gpt-4o-mini-2024-07-18, tier: mid, capabilities: [classify, tool_calling, reasoning, generate], residency: [US], allowed_uses: [internal, merchant_confidential], priority: 10}
+# Grades evals. A different model from the ones it grades, pinned to one release.
+- {model_id: gpt-4.1-mini-2025-04-14, provider: openai, provider_version: gpt-4.1-mini-2025-04-14, tier: judge, capabilities: [judge], residency: [US], allowed_uses: [internal, merchant_confidential], priority: 10}

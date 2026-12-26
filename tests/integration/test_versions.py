@@ -150,13 +150,14 @@ async def finished(run):
 
 @pytest.mark.req("TOOL-F11")
 async def test_evals_never_touch_live_systems(owner):  # noqa: F811
-    async def count(where):
-        return await owner.fetchval(f"SELECT count(*) FROM {where} WHERE subtenant_id LIKE 'mer_ev_%'")
+    async def count(table, who="mer_ev_%"):
+        return await owner.fetchval(f"SELECT count(*) FROM {table} WHERE subtenant_id LIKE $1", who)
 
-    r = await post(EVAL, "/v1/runs", await admin(), dataset="support-golden@v0", case_ids=["mix-01"])
+    r = await post(EVAL, "/v1/runs", await admin(), case_ids=["mix-01"])
     out = await finished(r.json()["run_id"])
     assert out["metrics"]["task_success"] == 1, out
-    assert await count("sandbox.mock_cases") == 1 and await count("sandbox.mock_devices") == 1
+    mine = f"mer_ev_{out['run_id'][-10:].lower()}%"
+    assert [await count(f"sandbox.mock_{t}", mine) for t in ("cases", "devices")] == [1, 1]
     for table in ("mock_cases", "mock_devices", "mock_deposits", "subtenants", "memories", "notifications"):
         assert await count(table) == 0, table
     assert "mer_ev_" not in (await get(APPROVAL, QUEUE, await rosa())).text

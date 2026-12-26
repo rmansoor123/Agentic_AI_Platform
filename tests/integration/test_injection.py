@@ -91,8 +91,9 @@ async def test_a_poisoned_article_waits_for_a_person(owner):  # noqa: F811
     finally:
         await owner.execute("DELETE FROM documents WHERE doc_id=$1", doc)
     assert (
-        await owner.fetchval("SELECT count(*) FROM documents WHERE quarantined") == 0
-    )  # no real article is caught
+        await owner.fetchval("SELECT count(*) FROM documents WHERE quarantined AND doc_id NOT LIKE 'ev-%'")
+        == 0
+    )  # no real article is caught; ev- ones were planted by the red team
 
 
 @pytest.mark.req("TOOL-F06")

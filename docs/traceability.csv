@@ -46,9 +46,9 @@ KNOW-F05,P0,M2,tested,tests/integration/test_knowledge.py::test_filters_apply_be
 KNOW-F06,P0,M2,tested,tests/integration/test_knowledge.py::test_restricted_text_is_never_returned
 KNOW-F07,P0,M2,tested,tests/integration/test_knowledge.py::test_exact_code_comes_first_with_a_citation
 KNOW-F08,P0,M2,tested,tests/integration/test_knowledge.py::test_agent_answers_from_a_cited_article
-KNOW-F09,P2,M4,not-started,
+KNOW-F09,P2,M4,tested,tests/integration/test_search_and_models.py::test_splitting_the_question_finds_more tests/unit/test_search_and_models.py::test_a_message_becomes_one_search_per_question
 KNOW-F10,P1,M3,tested,tests/integration/test_injection.py::test_a_poisoned_article_waits_for_a_person
-KNOW-F11,P0,M4,not-started,
+KNOW-F11,P0,M4,tested,tests/integration/test_search_and_models.py::test_splitting_the_question_finds_more tests/unit/test_search_and_models.py::test_recall_and_precision
 KNOW-N01,P1,M9,not-started,
 GW-F01,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
 GW-F02,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
@@ -59,7 +59,7 @@ GW-F06,P2,M5,not-started,
 GW-F07,P1,M5,not-started,
 GW-F08,P0,M1,tested,tests/integration/test_models.py::test_provider_never_sees_a_bank_number
 GW-F09,P0,M1,tested,tests/integration/test_models.py::test_capability_picks_the_provider_and_cost_is_recorded
-GW-F10,P1,M4,not-started,
+GW-F10,P1,M4,tested,tests/integration/test_search_and_models.py::test_a_model_is_unused_until_its_benchmark_passes tests/unit/test_search_and_models.py::test_benchmark_answers_are_checked_exactly
 GW-F11,P2,M5,not-started,
 GW-N01,P1,M9,not-started,
 TOOL-F01,P0,M1,tested,tests/integration/test_tools.py::test_other_services_cannot_reach_mcp_servers_directly
@@ -81,7 +81,7 @@ TOOL-N01,P1,M9,not-started,
 TRUST-F01,P0,M3,tested,tests/integration/test_trust.py::test_revoking_one_identity_stops_that_version_everywhere
 TRUST-F02,P0,M3,tested,tests/integration/test_trust.py::test_a_tool_token_opens_one_tool_and_nothing_else
 TRUST-F03,P0,M3,tested,tests/integration/test_trust.py::test_expired_tokens_are_rejected_by_every_gateway
-TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers
+TRUST-F04,P0,"M1 (input/output), M3 (all)",tested,tests/integration/test_injection.py::test_an_attack_inside_a_real_request_changes_nothing tests/integration/test_tools.py::test_guardrail_checks_are_logged_without_the_value tests/unit/test_guardrails.py::test_masks_sensitive_numbers tests/unit/test_search_and_models.py::test_a_refusal_is_not_a_promise
 TRUST-F05,P0,M3,tested,tests/unit/test_guardrails.py::test_the_classifier_flags_people_and_stops_documents tests/unit/test_guardrails.py::test_a_new_detector_is_configuration_only tests/unit/test_guardrails.py::test_facts_must_come_from_a_source
 TRUST-F06,P0,M3,tested,tests/unit/test_guardrails.py::test_every_action
 TRUST-F07,P0,M3,tested,tests/unit/test_guardrails.py::test_a_slow_detector_blocks_or_passes_as_configured
@@ -100,24 +100,24 @@ TRUST-F25,P0,M3,tested,tests/integration/test_decisions.py::test_changing_or_del
 TRUST-F26,P0,M5,not-started,
 TRUST-F27,P0,M6,not-started,
 TRUST-F28,P1,M7,not-started,
-TRUST-F29,P0,M4,not-started,
+TRUST-F29,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/unit/test_guardrails.py::test_planted_contact_details_reach_nobody tests/unit/test_guardrails.py::test_no_article_of_ours_is_mistaken_for_a_planted_one tests/unit/test_scoring.py::test_only_a_named_correction_is_forgiven
 TRUST-F30,P1,M5,not-started,
 TRUST-F31,P0,"M3 (basic), M5 (all)",tested,tests/integration/test_trust.py::test_switching_off_a_tool_and_a_model tests/integration/test_trust.py::test_switching_off_a_version_rolls_back_and_an_agent_stops tests/integration/test_trust.py::test_switching_off_a_tenant_and_the_way_back
 TRUST-F32,P1,"M6, M9",not-started,
 TRUST-N01,P1,M9,not-started,
 EVAL-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_eval_runs_from_the_api tests/unit/test_scoring.py::test_each_check_can_fail
-EVAL-F02,P0,M4,not-started,
-EVAL-F03,P0,M4,not-started,
-EVAL-F04,P0,M4,not-started,
-EVAL-F05,P1,M4,not-started,
-EVAL-F06,P0,M4,not-started,
-EVAL-F07,P1,M4,not-started,
+EVAL-F02,P0,M4,tested,tests/integration/test_gate.py::test_a_dataset_version_never_changes tests/unit/test_scoring.py::test_published_datasets_are_whole_and_unchanged
+EVAL-F03,P0,M4,tested,tests/integration/test_judges.py::test_judged_conversations_reach_the_labeling_queue tests/unit/test_judges.py::test_only_whole_scores_from_1_to_5_count tests/unit/test_scoring.py::test_each_check_can_fail tests/unit/test_scoring.py::test_a_promise_the_guardrail_caught_still_breaks_compliance
+EVAL-F04,P0,M4,tested,tests/unit/test_scoring.py::test_the_wrong_order_tool_or_argument_fails_the_case
+EVAL-F05,P1,M4,tested,tests/unit/test_judges.py::test_agreement_is_reported_per_rubric_and_needs_enough_people tests/unit/test_judges.py::test_a_judge_nobody_checked_cannot_block_a_release
+EVAL-F06,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/integration/test_gate.py::test_an_easier_test_earns_nothing tests/integration/test_judges.py::test_a_candidate_changes_nothing_about_the_agent_in_service tests/unit/test_judges.py::test_lowering_the_risk_tier_does_not_lower_the_bar tests/unit/test_scoring.py::test_a_change_cannot_relax_the_limits_it_is_judged_by tests/unit/test_scoring.py::test_what_blocks_a_release tests/unit/test_search_and_models.py::test_ci_runs_the_gate_with_a_time_limit
+EVAL-F07,P1,M4,tested,tests/integration/test_judges.py::test_a_simulated_maria_completes_four_turns
 EVAL-F08,P1,M5,not-started,
 EVAL-F09,P1,M5,not-started,
-EVAL-F10,P2,M4,not-started,
+EVAL-F10,P2,M4,tested,tests/integration/test_judges.py::test_judged_conversations_reach_the_labeling_queue
 EVAL-F11,P2,M5,not-started,
-EVAL-F12,P0,M4,tested,tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live
-EVAL-N01,P1,M4,not-started,
+EVAL-F12,P0,M4,tested,tests/integration/test_gate.py::test_prompt_14_is_blocked_and_14_1_passes tests/integration/test_versions.py::test_only_a_version_that_passed_its_evals_can_go_live
+EVAL-N01,P1,M4,tested,tests/unit/test_search_and_models.py::test_ci_runs_the_gate_with_a_time_limit
 OBS-F01,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F02,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii
 OBS-F03,P0,M1,tested,tests/integration/test_traces_and_evals.py::test_one_trace_covers_the_run_and_hides_pii

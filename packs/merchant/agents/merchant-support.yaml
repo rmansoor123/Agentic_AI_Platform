@@ -22,7 +22,7 @@ pattern:
       deposit: {type: workflow, steps: [check_status, policy_gate, create_case, explain, await_resolution]}
     merge: {model: mid}
 instructions:
-  prompts: {router: support-router@3, system: support-device@16, deposit_explainer: support-deposit@14.2}
+  prompts: {router: support-router@4, system: support-device@16, deposit_explainer: support-deposit@14.2}
   tone: brief, friendly, plain language
 context:
   budget_tokens: 8000
@@ -66,7 +66,13 @@ channels:
   surfaces: [clover_device, merchant_dashboard, sms]
   notifications: [sms]
 evals:
-  datasets: [support-golden@v3, support-adversarial@v2, support-regression@latest]
+  datasets: [support-golden@v3, support-adversarial@v2, support-regression@latest]   # the gate runs these
+  red_team: support-redteam@v1   # promptfoo plays this; a release needs a complete, clean run
+  compliance:
+    deposit_policy_compliance:
+      tag: deposit
+      tools: [merchant-payments.release_risk_hold, merchant-payments.get_deposit_status, merchant-cases.create_risk_case]
+      detectors: [rule.no_fund_promise, rule.no_internal_risk]
   thresholds:
     hard: {deposit_policy_compliance: 1.0, valid_tool_args: 0.98}
     soft: {task_success: 0.90, groundedness: 0.95, escalation_f1: 0.90, p95_latency_s: 8, cost_per_task_usd: 0.08}

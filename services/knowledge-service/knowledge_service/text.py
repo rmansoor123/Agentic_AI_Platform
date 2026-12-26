@@ -58,6 +58,27 @@ def chunk(title: str, markdown: str) -> list[Chunk]:
     return chunks
 
 
+GREETING = re.compile(
+    r"^\W*(?:(?:hi|hello|hey|good (?:morning|afternoon|evening)|thanks|thank you|please|quick (?:one|question)|sorry|and|also|then|plus|but)\b[\s,:!.-]*)+",
+    re.I,
+)
+BREAK = re.compile(
+    r"(?<=[.?!])\s+|\s*;\s*|,?\s+(?:and|also|plus|then)\s+(?=(?:also\s+)?(?:how|what|why|when|where|who|which|can|could|do|does|is|are|my|the|our|i)\b)",
+    re.I,
+)
+MAX_PARTS = 3
+
+
+def split_query(query: str) -> list[str]:
+    """One search per question asked, without the greeting. A plain question comes back as it was (KNOW-F09)."""
+    parts = [GREETING.sub("", p).strip(" ,") for p in BREAK.split(query)]
+    parts = [p for p in dict.fromkeys(parts) if p]
+    if len(parts) > MAX_PARTS:
+        return [query]
+    parts = [p for p in parts if len(re.findall(r"\w{3,}", p)) >= 2 or CODE.search(p)]
+    return parts or [query]
+
+
 def codes(text: str) -> str:
     """Error codes as single words, so E-204, e204 and E204 all match exactly."""
     return " ".join(sorted({f"code{a}{b}".lower() for a, b in CODE.findall(text)}))

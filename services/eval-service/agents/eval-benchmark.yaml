@@ -1,0 +1,13 @@
+# Asks a new model the benchmark questions before anyone else may use it (GW-F10).
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: eval-benchmark, org_id: org_demo, owner_team: platform-quality, accountable_user: quality@demo.example, cost_center: PQ-10}
+purpose: {goal: Benchmark new models, audience: internal}
+instructions: {prompts: {}}
+tools: []
+models:
+  benchmark: {capability: benchmark, tier: any}
+  residency: US
+  budget_per_task_usd: 0.25
+risk: {tier: L1, data_classes: [internal], guardrail_profile: internal-evaluation}
+budgets: {monthly_usd: 20, warn_at: 0.8}

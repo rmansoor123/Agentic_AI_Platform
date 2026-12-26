@@ -5,23 +5,27 @@ prompt, picks a model from the catalog, calls it through LiteLLM and records the
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
+from common.audit import note
 from common.auth import Claims, claims_for, require_claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
-from common.tenancy import TenantDB
+from common.tenancy import TenantDB, UniqueViolation
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from telemetry.redaction import redact
@@ -32,7 +36,7 @@ db: TenantDB
 services: Services
 llm: httpx.AsyncClient
 redis: Redis
-RATE_PER_MINUTE, DRY_RUNS_PER_MINUTE = 120, 900
+RATE_PER_MINUTE, DRY_RUNS_PER_MINUTE = 120, 3000
 
 
 @asynccontextmanager
@@ -66,6 +70,7 @@ class Hints(BaseModel):
     tier: str
     run_id: str
     trace_id: str | None = None
+    model_id: str | None = None  # the benchmark names the model it tests
 
 
 class ChatRequest(BaseModel):
@@ -106,7 +111,9 @@ async def enforce_limits(claims: Claims, definition: dict[str, Any], run_id: str
         raise PlatformError("RATE_LIMITED", "too many model calls this minute")
 
 
-async def screen(checkpoint: str, text: str, claims: Claims, token: str, trace_id: str | None) -> str:
+async def screen(
+    checkpoint: str, text: str, claims: Claims, token: str, trace_id: str | None, profile: str | None = None
+) -> str:
     """Fails closed: if guardrail-service is down, nothing is sent to or returned from a provider."""
     r = await services.call(
         "POST",
@@ -119,6 +126,7 @@ async def screen(checkpoint: str, text: str, claims: Claims, token: str, trace_i
             "trace_id": trace_id,
             "org_id": claims.org_id,
             "content": {"text": text},
+            "context": {"profile": profile},
         },
     )
     if r["action"] in ("block", "escalate"):
@@ -158,6 +166,21 @@ async def record_cost(
         )
 
 
+async def recall(key: str) -> dict[str, Any] | None:
+    try:
+        kept = await redis.get(key)
+    except RedisError:
+        return None
+    return json.loads(kept) if kept else None
+
+
+async def remember(key: str, out: dict[str, Any]) -> None:
+    try:
+        await redis.set(key, json.dumps(out), ex=86_400)
+    except RedisError:
+        log.warning("could not keep a dry-run answer")
+
+
 def price_of(r: httpx.Response, provider: str) -> float:
     """LiteLLM prices the call. A hosted call without a price is an error, not a free call."""
     price = r.headers.get("x-litellm-response-cost")
@@ -189,8 +212,17 @@ async def complete(
             "fallback": fallback,
         },
     ) as s:
+        # A local model at temperature 0 gives the same answer to the same question. Evals ask thousands of repeats.
+        repeat = claims.dry_run and model["provider"] == "ollama" and payload["temperature"] == 0
+        body = payload | {"model": model["model_id"]}
+        key = (
+            f"dryrun:{claims.org_id}:{hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()}"
+        )
+        if repeat and (kept := await recall(key)):
+            s.set_attribute("cached", True)
+            return kept, kept["choices"][0]["message"]
         try:
-            r = await llm.post("/v1/chat/completions", json=payload | {"model": model["model_id"]})
+            r = await llm.post("/v1/chat/completions", json=body)
         except httpx.HTTPError as exc:
             raise PlatformError("UPSTREAM_ERROR", "model provider unreachable") from exc
         if r.status_code != 200:
@@ -206,6 +238,8 @@ async def complete(
                 "gen_ai.completion": json.dumps(message),
             }
         )
+    if repeat:
+        await remember(key, out)
     team = version["definition"]["metadata"]["owner_team"]
     await record_cost(
         claims,
@@ -232,7 +266,7 @@ async def chat(
     named = [f"{m['capability']}/{m['tier']}" for m in definition["models"].values() if isinstance(m, dict)]
     if not await services.permitted(token, claims, "model_call", [f"{hints.capability}/{hints.tier}"], named):
         raise PlatformError("FORBIDDEN", "the agent definition does not allow this capability and tier")
-    models = definition["models"]
+    models, profile = definition["models"], definition["risk"].get("guardrail_profile")
     async with db.tx(claims.org_id) as conn:
         candidates = await conn.fetch(
             "SELECT model_id, provider FROM model_catalog WHERE status='active' AND $2 = ANY(capabilities)"
@@ -245,6 +279,12 @@ async def chat(
             models.get("fallbacks", []),
             version["disabled_models"],
         )
+    if hints.capability == "benchmark":  # the definition had to allow this capability to get here
+        if not claims.dry_run:
+            raise PlatformError("FORBIDDEN", "benchmarks run only as dry runs")
+        async with db.tx(claims.org_id) as conn:
+            sql = "SELECT model_id, provider FROM model_catalog WHERE model_id=$1 AND status IN ('candidate','active')"
+            candidates = await conn.fetch(sql, hints.model_id)
     if not candidates:
         raise PlatformError(
             "UNAVAILABLE", "no active model fits this capability, tier, residency and data class"
@@ -254,7 +294,9 @@ async def chat(
     async def clean(m: dict[str, Any]) -> dict[str, Any]:
         if m["role"] == "system" or not isinstance(m.get("content"), str) or not m["content"]:
             return m
-        return m | {"content": await screen("model_input", m["content"], claims, token, hints.trace_id)}
+        return m | {
+            "content": await screen("model_input", m["content"], claims, token, hints.trace_id, profile)
+        }
 
     messages = await asyncio.gather(*(clean(m) for m in body.messages))
     payload = body.model_dump(exclude={"metadata", "messages"}, exclude_none=True) | {"messages": messages}
@@ -267,7 +309,9 @@ async def chat(
     else:
         raise PlatformError("UPSTREAM_ERROR", "every model in the fallback chain failed")
     if message.get("content"):
-        message["content"] = await screen("output", message["content"], claims, token, hints.trace_id)
+        message["content"] = await screen(
+            "output", message["content"], claims, token, hints.trace_id, profile
+        )
     return out
 
 
@@ -321,9 +365,88 @@ async def embeddings(
 async def catalog(claims: Annotated[Claims, Depends(require_claims)]) -> list[dict[str, Any]]:
     async with db.tx(claims.org_id) as conn:
         rows = await conn.fetch(
-            "SELECT model_id, provider, tier, capabilities, residency, allowed_uses, status FROM model_catalog ORDER BY tier, priority"
+            "SELECT model_id, provider, tier, capabilities, residency, allowed_uses, status, provider_version FROM model_catalog ORDER BY tier, priority"
         )
     return [dict(r) for r in rows]
+
+
+# A name like gpt-4o-mini can start meaning another model overnight. A dated release or a digest cannot.
+PINNED = {"openai": re.compile(r"-\d{4}-\d{2}-\d{2}$"), "ollama": re.compile(r"^sha256:[0-9a-f]{12,64}$")}
+
+
+class ModelIn(BaseModel):
+    model_id: str = Field(pattern=r"^[A-Za-z0-9.:_-]{2,80}$")
+    provider: Literal["openai", "ollama"]
+    provider_version: str
+    tier: str = Field(pattern=r"^[a-z-]+$")
+    capabilities: list[Literal["classify", "extract", "tool_calling", "reasoning", "generate", "judge"]] = (
+        Field(min_length=1)
+    )
+    residency: list[str] = Field(min_length=1)
+    allowed_uses: list[str] = Field(min_length=1)
+    priority: int = Field(default=100, ge=1)
+
+
+def admin(claims: Annotated[Claims, Depends(require_claims)]) -> Claims:
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    return claims
+
+
+@app.post("/v1/catalog/models", status_code=201)
+async def propose(m: ModelIn, claims: Annotated[Claims, Depends(admin)]) -> dict[str, str]:
+    """Adds a model that nobody can use yet. eval-service benchmarks it, and only a pass activates it (GW-F10)."""
+    if not PINNED[m.provider].search(m.provider_version):
+        raise PlatformError("INVALID_REQUEST", "provider_version must name one exact release")
+    try:
+        known = (await llm.get("/v1/models")).raise_for_status().json()["data"]
+    except httpx.HTTPError as exc:
+        raise PlatformError("UNAVAILABLE", "the model proxy is unreachable") from exc
+    if m.model_id not in {k["id"] for k in known}:
+        raise PlatformError("INVALID_REQUEST", "add this model to deploy/litellm/config.yaml first")
+    try:
+        async with db.tx(claims.org_id) as conn:
+            await conn.execute(
+                "INSERT INTO model_catalog (org_id, model_id, provider, provider_version, tier, capabilities, residency, allowed_uses,"
+                " priority, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'candidate')",
+                claims.org_id,
+                *m.model_dump().values(),
+            )
+            await note(
+                conn, claims, "model.proposed", {"model_id": m.model_id, "version": m.provider_version}
+            )
+    except UniqueViolation as exc:
+        raise PlatformError("IDEMPOTENCY_CONFLICT", "this model is already in the catalog") from exc
+    return {"model_id": m.model_id, "status": "candidate"}
+
+
+class Benchmark(BaseModel):
+    passed: bool
+    shares: dict[str, float]
+
+
+@app.post("/v1/catalog/models/{model_id}/benchmark")
+async def benchmarked(
+    model_id: str,
+    body: Benchmark,
+    claims: Annotated[Claims, Depends(admin)],
+    x_service_key: Annotated[str, Header()],
+) -> dict[str, str]:
+    """Only eval-service can report a result, so nobody can wave a model through."""
+    if not hmac.compare_digest(x_service_key.encode(), env("EVAL_KEY").encode()):
+        raise PlatformError("FORBIDDEN", "benchmark results come from eval-service")
+    status = "active" if body.passed else "rejected"
+    async with db.tx(claims.org_id) as conn:
+        done = await conn.fetchval(
+            "UPDATE model_catalog SET status=$2, benchmark=$3, updated_at=now() WHERE model_id=$1 AND status='candidate' RETURNING 1",
+            model_id,
+            status,
+            body.model_dump_json(),
+        )
+        if not done:
+            raise PlatformError("NOT_FOUND", "no such candidate")
+        await note(conn, claims, f"model.{status}", {"model_id": model_id, "shares": body.shares})
+    return {"model_id": model_id, "status": status}
 
 
 @app.get("/v1/cache-stats")

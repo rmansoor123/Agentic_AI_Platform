@@ -1,0 +1,13 @@
+# Plays the customer in multi-turn evals.
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: eval-customer, org_id: org_demo, owner_team: platform-quality, accountable_user: quality@demo.example, cost_center: PQ-10}
+purpose: {goal: Play a customer in evals, audience: internal}
+instructions: {prompts: {customer: eval-customer@1}}
+tools: []
+models:
+  customer: {capability: judge, tier: judge}
+  residency: US
+  budget_per_task_usd: 0.05
+risk: {tier: L1, data_classes: [internal], guardrail_profile: internal-evaluation}
+budgets: {monthly_usd: 50, warn_at: 0.8}

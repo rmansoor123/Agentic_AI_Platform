@@ -1,0 +1,3 @@
+# Models waiting to be tried. `make onboard MODEL=…` benchmarks one; only a pass makes it usable.
+- {model_id: gpt-5.4-nano-2026-03-17, provider: openai, provider_version: gpt-5.4-nano-2026-03-17, tier: small, capabilities: [classify, extract], residency: [US], allowed_uses: [internal, merchant_confidential], priority: 50}
+- {model_id: llama-guard3-8b, provider: ollama, provider_version: "sha256:46f211c3d866", tier: small, capabilities: [classify], residency: [US], allowed_uses: [internal], priority: 90}

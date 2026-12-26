@@ -26,11 +26,19 @@ audit:
   agent_identities: S
   scorecards: S
 guardrail: {guardrail_events: I}
-model: {cost_records: SI, model_catalog: S}
+model: {cost_records: SI, model_catalog: SIU, audit_events: I}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}
 runtime: {runs: SIU, messages: SI, sessions: S, tenant_keys: SI, checkpoints.*: SIUD, stale_runs(): X}
 channel: {sessions: SIU, messages: SI, runs: S, notifications: SI, feedback_events: SI, tenant_keys: SI}
-eval: {eval_runs: SIU, eval_results: SI, tool_call_records: S, cost_records: S}
+eval:
+  eval_datasets: SI
+  eval_runs: SIU
+  eval_results: SI
+  eval_gates: SIU
+  retrieval_runs: SI
+  tool_call_records: S
+  cost_records: S
+  guardrail_events: S
 memory:
   memories: SIUD
   memory_history: SI

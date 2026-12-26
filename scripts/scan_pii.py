@@ -140,7 +140,7 @@ def logs() -> str:
 
 
 def datasets() -> str:
-    return "\n".join(p.read_text() for p in Path("packs").glob("*/evals/*.yaml"))
+    return "\n".join(p.read_text() for p in Path("packs").glob("*/evals/*.*"))
 
 
 async def plant() -> dict[str, str]:

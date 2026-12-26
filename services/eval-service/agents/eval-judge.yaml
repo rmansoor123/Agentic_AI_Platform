@@ -1,0 +1,13 @@
+# Scores finished conversations against the rubrics. A registered agent like any other, so its calls are metered and pinned.
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: eval-judge, org_id: org_demo, owner_team: platform-quality, accountable_user: quality@demo.example, cost_center: PQ-10}
+purpose: {goal: Score conversations from evals, audience: internal}
+instructions: {prompts: {rubrics: eval-judge@1}}
+tools: []
+models:
+  judge: {capability: judge, tier: judge}
+  residency: US
+  budget_per_task_usd: 0.05
+risk: {tier: L1, data_classes: [internal], guardrail_profile: internal-evaluation}
+budgets: {monthly_usd: 50, warn_at: 0.8}

@@ -1,4 +1,4 @@
-.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit
+.PHONY: env up down test ci lint unit integration trace scan scan-image seed policy eval demo-m1 demo-m2 demo-m3 scan-pii trust-demo release-deposit gate redteam retrieval onboard gate-stack gate-ci gate-retrieval gate-down demo-m4
 COMPOSE = docker compose
 # Compose does not notice edits to mounted config files, so their hash is part of the environment.
 export CONFIG_SHA := $(shell find deploy policies -type f | sort | xargs cat | shasum | cut -c1-12)
@@ -16,8 +16,24 @@ lint:
 	uv run ruff check . && uv run ruff format --check . && uv run mypy libs services/identity-service services/registry-service services/policy-service services/approval-service services/mcp-gateway services/guardrail-service services/model-gateway services/context-service services/agent-runtime services/channel-gateway services/eval-service services/knowledge-service services/memory-service services/workflow-worker services/audit-service packs/merchant
 seed:           ## load the merchant pack and SCN-BAKERY; safe to repeat
 	$(COMPOSE) run --rm seed
-eval:           ## 20 cases against the running stack; AGENTS picks which agents
+eval:           ## the regression set against the running stack; AGENTS picks which agents
 	uv run python scripts/eval.py $(or $(AGENTS),merchant-support)
+gate:           ## the release check on every dataset: make gate [AGENT=…] [PROMPT=deposit_explainer=support-deposit@14]
+	uv run python scripts/gate.py $(or $(AGENT),merchant-support) $(addprefix --prompt ,$(PROMPT)) $(GATE_ARGS)
+gate-stack: env  ## the disposable stack, for CI
+	$(TEST) up -d --build && $(TEST_ENV) uv run python scripts/wait_healthy.py 18233 docker compose -p agent-platform-test && $(TEST) run --rm seed
+gate-ci:
+	mkdir -p reports && $(TEST_ENV) uv run python scripts/gate.py merchant-support --out reports/gate.json
+gate-retrieval:
+	$(TEST_ENV) uv run python scripts/retrieval.py
+gate-down:
+	$(TEST) down -v
+redteam:        ## promptfoo attacks the agent in service: make redteam [AGENT=…]
+	uv run python scripts/redteam.py $(or $(AGENT),merchant-support)
+retrieval:      ## recall and precision of search, with and without splitting the question
+	uv run python scripts/retrieval.py
+onboard:        ## benchmark a model and put it in the catalog if it passes: make onboard MODEL=…
+	uv run python scripts/onboard.py $(MODEL)
 demo-m1: up seed ## start, reset the demo data, print where to look
 	@echo "Device and chat:  http://localhost:18000/demo/"
 	@echo "Traces:           http://localhost:18030  (admin@demo.example, LANGFUSE_UI_PASSWORD in .env)"
@@ -29,6 +45,14 @@ demo-m3: up seed ## start, try the protections, scan every store, reset the demo
 	@echo "Device and chat:  http://localhost:18000/demo/   (steps: README.md)"
 	@echo "Risk reviewer:    http://localhost:18000/demo/review.html"
 	@echo "Traces:           http://localhost:18030  (admin@demo.example, LANGFUSE_UI_PASSWORD in .env)"
+demo-m4: up seed ## start, simulate Maria, attack the agent, show prompt 14 blocked and 14.1 passing, print where to look
+	uv run python scripts/simulate.py
+	! uv run python scripts/gate.py merchant-support --prompt deposit_explainer=support-deposit@14 --datasets support-regression@latest --skip-red-team
+	uv run python scripts/gate.py merchant-support --prompt deposit_explainer=support-deposit@14.1 --datasets support-regression@latest
+	$(MAKE) seed
+	@echo "Agent versions:   http://localhost:18000/demo/agent.html   (scorecards appear after a full \`make gate\`)"
+	@echo "Red-team report:  reports/redteam/<version>/report.html"
+	@echo "Device and chat:  http://localhost:18000/demo/   (steps: README.md)"
 trust-demo:      ## try to break the rules on the running stack, one line per attempt
 	PYTHONPATH=libs:. uv run --env-file .env python scripts/trust_demo.py
 scan-pii:        ## send made-up private numbers through the running stack, then look for them everywhere

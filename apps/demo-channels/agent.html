@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent versions</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#1a1a1a;--soft:#5b625e;--line:#d5dad7;--go:#1f6b4a;--stop:#8a2f2f}
+*{box-sizing:border-box}
+body{margin:0;background:#eef0ef;color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 16px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:0 0 4px}h3{font-size:16px;margin:16px 0 4px}
+p{margin:0 0 8px}.soft{color:var(--soft)}
+.cols{display:grid;grid-template-columns:260px 1fr;gap:16px;margin-top:16px}
+nav button{display:block;width:100%;text-align:left;font:inherit;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;color:inherit}
+nav button[aria-current=true]{border-color:var(--ink)}
+nav small{display:block;color:var(--soft)}
+article{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.pass{color:var(--go);font-weight:600}.fail{color:var(--stop);font-weight:600}
+.wide{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--soft)}td.n,th.n{text-align:right}
+li{overflow-wrap:anywhere;margin-bottom:4px}ul{padding-left:20px;margin:4px 0}
+:focus-visible{outline:3px solid #7fb79c;outline-offset:2px}
+@media(max-width:720px){.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1 id="name"></h1>
+<p class="soft">Every version and its latest scorecard. A version goes into service only after its evals pass, or with a recorded reason.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<div class="cols"><nav id="versions" aria-label="Versions"></nav><article id="card" hidden></article></div>
+</main>
+<script>
+const $=id=>document.getElementById(id), agent=new URLSearchParams(location.search).get('agent')||'merchant-support';
+const el=(tag,text,cls)=>{const e=document.createElement(tag); if(text!==undefined&&text!==null)e.textContent=text; if(cls)e.className=cls; return e};
+const words=s=>s.replaceAll('_',' ').replace(/ usd$/,' (USD)').replace(/ s$/,' (s)').replace('p95','95th percentile');
+const shown=(m,v)=>v===undefined||v===null?'–':/_usd$/.test(m)?'$'+v.toFixed(4):/_s$|cases$|^cases/.test(m)?String(v):(v*100).toFixed(1)+'%';
+const stage=v=>v.canary_percent?`canary, ${v.canary_percent}% of new chats`:v.inService?'in service':v.stage==='live'?'was in service':'candidate';
+function table(head,rows){const w=el('div','','wide'),t=el('table'),h=el('tr');head.forEach((x,i)=>h.append(el('th',x,i?'n':'')));t.append(h);
+  for(const r of rows){const tr=el('tr');r.forEach((x,i)=>tr.append(x instanceof Node?x:el('td',x,i?'n':'')));t.append(tr)}w.append(t);return w}
+function list(items){const u=el('ul');items.forEach(i=>u.append(el('li',i)));return u}
+function show(v){
+  const c=$('card'),r=v.report;c.hidden=false;c.replaceChildren(el('h2',v.semver),el('p',stage(v),'soft'));
+  c.append(el('p','Prompts: '+Object.values(v.prompts).join(', '),'soft'));
+  if(!r){c.append(el('p','No evals have been run on this version yet.'));return}
+  const ok=v.decision==='pass';
+  c.append(el('p',ok?'Passed':'Blocked',ok?'pass':'fail'),el('p',`${r.metrics.cases} cases from ${r.datasets.join(', ')}, ${new Date(v.scored_at).toLocaleString()}`,'soft'));
+  const hard=r.thresholds.hard,soft=r.thresholds.soft,broken=new Set([...r.violations.filter(x=>x.type==='hard'),...r.regressions].map(x=>x.metric));
+  const names=[...new Set([...Object.keys(hard),...Object.keys(soft),...Object.keys(r.metrics)])].filter(m=>m!=='cases');
+  c.append(table(['Measure','This version','In service','Limit'],names.map(m=>[words(m),el('td',shown(m,r.metrics[m]),'n'+(broken.has(m)?' fail':'')),
+    shown(m,r.baseline_metrics?.[m]),m in hard?shown(m,hard[m])+' (blocks)':m in soft?shown(m,soft[m]):''])));
+  if(broken.size)c.append(el('h3','Why it is blocked'),list([
+    ...r.violations.filter(x=>x.type==='hard').map(x=>x.value===null?`${words(x.metric)} was not measured`:`${words(x.metric)} is ${shown(x.metric,x.value)}, the limit is ${shown(x.metric,x.threshold)}`),
+    ...r.regressions.map(x=>`${words(x.metric)} fell to ${shown(x.metric,x.value)}, from ${shown(x.metric,x.baseline)} in service`)]));
+  const missed=r.violations.filter(x=>x.type==='soft');
+  if(missed.length)c.append(el('h3','Missed, but does not block'),list(missed.map(x=>x.value===null?`${words(x.metric)} was not measured`:`${words(x.metric)} is ${shown(x.metric,x.value)}, the limit is ${shown(x.metric,x.threshold)}`)));
+  if(r.failing_cases.length){c.append(el('h3',`Failing cases (${r.failing_cases.length})`),list(r.failing_cases.slice(0,20).map(f=>`${f.case_id}: ${f.failures.join('; ')}${f.trace_id?' ['+f.trace_id+']':''}`)));
+    if(r.failing_cases.length>20)c.append(el('p',`and ${r.failing_cases.length-20} more`,'soft'))}
+  if(r.calibration)c.append(el('h3','Do the AI judges agree with people?'),table(['Rubric','Human scores','Agreement'],
+    Object.entries(r.calibration).map(([k,x])=>[words(k),`${x.human_labels} of ${x.labels_needed}`,x.agreement===null?'not known yet':shown('',x.agreement)])));
+}
+(async()=>{
+  $('name').textContent=agent;
+  try{
+    const sign=await fetch('/v1/dev/token',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({org_id:'org_demo',user_id:'usr_admin'})});
+    const token=(await sign.json()).access_token;
+    const r=await fetch(`/v1/agents/${encodeURIComponent(agent)}/versions`,{headers:{authorization:'Bearer '+token}}), rows=await r.json();
+    if(!r.ok)throw new Error(rows.detail||'Request failed');
+    const live=rows.filter(v=>v.live_at&&v.identity==='active').sort((a,b)=>b.live_at.localeCompare(a.live_at))[0];
+    if(live)live.inService=true;
+    $('state').textContent=rows.length+(rows.length===1?' version':' versions');
+    for(const v of rows){const b=el('button',v.semver);b.append(el('small',stage(v)),el('small',v.decision?(v.decision==='pass'?'Passed':'Blocked'):'No scorecard',v.decision||''));
+      b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.removeAttribute('aria-current'));b.setAttribute('aria-current','true');show(v)};
+      $('versions').append(b);if(v===(rows.find(x=>x.report)||rows[0]))b.click()}
+  }catch(e){$('state').textContent=e.message}
+})();
+</script>
+</body>
+</html>

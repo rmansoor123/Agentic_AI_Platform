@@ -3,7 +3,14 @@ model_list:
   - model_name: qwen2.5-7b
     litellm_params: {model: ollama_chat/qwen2.5:7b, api_base: "http://host.docker.internal:11434", keep_alive: 30m}
   - model_name: gpt-4o-mini
-    litellm_params: {model: openai/gpt-4o-mini, api_key: os.environ/OPENAI_API_KEY}
+    litellm_params: {model: openai/gpt-4o-mini-2024-07-18, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: gpt-4.1-mini-2025-04-14
+    litellm_params: {model: openai/gpt-4.1-mini-2025-04-14, api_key: os.environ/OPENAI_API_KEY}
+  # Reachable here, but unused until onboarding puts them in the catalog (GW-F10).
+  - model_name: gpt-5.4-nano-2026-03-17
+    litellm_params: {model: openai/gpt-5.4-nano-2026-03-17, api_key: os.environ/OPENAI_API_KEY}
+  - model_name: llama-guard3-8b
+    litellm_params: {model: "ollama_chat/llama-guard3:8b", api_base: "http://host.docker.internal:11434"}
   - model_name: text-embedding-3-small
     litellm_params: {model: openai/text-embedding-3-small, api_key: os.environ/OPENAI_API_KEY}
 litellm_settings: {drop_params: true, request_timeout: 60, num_retries: 1, telemetry: false}

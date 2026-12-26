@@ -11,8 +11,13 @@ MAX_TOKENS = 512
 
 class InjectionModel:
     def __init__(self, folder: str) -> None:
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = (
+            2  # by default one check takes every core and the other detectors time out
+        )
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self._model = ort.InferenceSession(
-            str(Path(folder) / "model.onnx"), providers=["CPUExecutionProvider"]
+            str(Path(folder) / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
         self._tokenizer = Tokenizer.from_file(str(Path(folder) / "tokenizer.json")).compile()
         self._inputs = {i.name for i in self._model.get_inputs()}

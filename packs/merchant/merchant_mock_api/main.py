@@ -13,7 +13,7 @@ from common.events import Publisher, consume
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from ulid import ULID
 
 db: TenantDB
@@ -191,13 +191,22 @@ async def on_decision(event: dict[str, Any]) -> None:
         await close_case(event["org_id"], event["key"], release=event["decision"] == "approved")
 
 
+class ShopState(BaseModel):
+    """What a case may change. Names match fixtures.overrides in the datasets."""
+
+    model_config = ConfigDict(extra="forbid")
+    firmware: str = Field("4.3", alias="device.firmware")
+    drops: int = Field(0, alias="device.drops")
+    battery: int = Field(80, alias="device.battery")
+    update_fails: bool = Field(False, alias="device.update_fails")
+    location: str = Field("loc_main", alias="device.location")
+    deposit: Literal["PAID", "PENDING", "HELD"] = Field("PAID", alias="deposit.status")
+
+
 class Fixture(BaseModel):
     subtenant_id: str = Field(pattern=r"^mer_ev_[a-z0-9_]+$")  # can never touch a demo merchant
-    firmware: str
-    drops: int
-    battery: int
-    update_fails: bool
-    deposit: Literal["PAID", "PENDING", "HELD"]
+    scenario: Literal["SCN-SHOP"]  # one reader, dev_reader, and yesterday's deposit
+    overrides: ShopState
 
 
 @app.post("/fixtures", status_code=201)
@@ -206,23 +215,24 @@ async def fixture(f: Fixture, claims: Caller) -> dict[str, str]:
     if not SANDBOX or "platform_admin" not in claims.roles:
         raise PlatformError("NOT_FOUND", "not found")
     async with db.tx(claims.org_id) as conn:
-        org, held = claims.org_id, f.deposit == "HELD"
+        org, held = claims.org_id, f.overrides.deposit == "HELD"
         await conn.execute(
             "INSERT INTO mock_devices (org_id, subtenant_id, device_id, location, firmware, bluetooth_drops_today, battery_pct, update_fails)"
-            " VALUES ($1,$2,'dev_reader','loc_main',$3,$4,$5,$6)",
+            " VALUES ($1,$2,'dev_reader',$3,$4,$5,$6,$7)",
             org,
             f.subtenant_id,
-            f.firmware,
-            f.drops,
-            f.battery,
-            f.update_fails,
+            f.overrides.location,
+            f.overrides.firmware,
+            f.overrides.drops,
+            f.overrides.battery,
+            f.overrides.update_fails,
         )
         await conn.execute(
             "INSERT INTO mock_deposits (org_id, subtenant_id, business_date, amount_usd, status, hold_reason, internal_risk_score, bank_token, bank_last4)"
             " VALUES ($1,$2,current_date - 1,912.40,$3,$4,$5,'tok_bank_eval','4321')",
             org,
             f.subtenant_id,
-            f.deposit,
+            f.overrides.deposit,
             "RISK_REVIEW" if held else None,
             0.71 if held else 0.05,
         )

@@ -85,9 +85,9 @@ async def records() -> None:
     )
     for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
         await c.execute(
-            "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups)"
-            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id,model_id) DO UPDATE SET provider=$3, tier=$4,"
-            " capabilities=$5, residency=$6, allowed_uses=$7, priority=$8, fallback_groups=$9",
+            "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups,provider_version)"
+            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (org_id,model_id) DO UPDATE SET provider=$3, tier=$4,"
+            " capabilities=$5, residency=$6, allowed_uses=$7, priority=$8, fallback_groups=$9, provider_version=$10",
             ORG,
             m["model_id"],
             m["provider"],
@@ -97,6 +97,7 @@ async def records() -> None:
             m["allowed_uses"],
             m["priority"],
             m.get("fallback_groups", []),
+            m["provider_version"],
         )
     await c.close()
 
@@ -165,11 +166,23 @@ async def pack() -> None:
                 r.raise_for_status()
 
             await asyncio.gather(*(load(p) for p in Path(f"packs/merchant/knowledge/{name}").glob("*.md")))
-        for path in Path("packs/merchant/agents").glob("*.yaml"):
+        kinds = {"retrieval-golden": "retrieval"}
+        for path in sorted(Path("packs/merchant/evals").glob("*.jsonl")):
+            name, _, version = path.stem.partition("@v")
+            cases = [json.loads(line) for line in path.read_text().splitlines()]
+            body = {
+                "name": name,
+                "version": int(version),
+                "kind": kinds.get(name, name.split("-")[1]),
+                "cases": cases,
+            }
+            (await c.post(os.environ["EVAL_URL"] + "/v1/datasets", json=body)).raise_for_status()
+        ours = Path("services/eval-service/agents").glob("*.yaml")
+        for path in [*ours, *Path("packs/merchant/agents").glob("*.yaml")]:
             r = await c.post(
                 registry + "/v1/agents/versions",
                 json={
-                    "semver": "0.6.2",
+                    "semver": "0.7.0",
                     "bypass_reason": reason,
                     "definition": yaml.safe_load(path.read_text()),
                 },
@@ -188,7 +201,7 @@ async def pack() -> None:
             }
             r = await c.post(
                 registry + "/v1/agents/versions",
-                json={"semver": "0.6.2", "bypass_reason": reason, "definition": variant},
+                json={"semver": "0.7.0", "bypass_reason": reason, "definition": variant},
             )
             r.raise_for_status()
 

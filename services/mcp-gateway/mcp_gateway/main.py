@@ -40,6 +40,7 @@ redis: Redis
 services: Services
 WRITE_TIERS = {"T2", "T3", "T4"}
 AGENT_PER_MINUTE, TOOL_PER_MINUTE = 300, 30
+DRY_RUNS_PER_MINUTE = 3000  # evals play hundreds of conversations at once, in the sandbox only
 
 
 def digest(value: Any) -> str:
@@ -125,7 +126,10 @@ async def too_many(claims: Claims, tool: str, limit: int) -> bool:
     minute = int(time.time() // 60)
     who = f"{claims.org_id}:{claims.actor}{':dry' if claims.dry_run else ''}"
     try:
-        for key, most in ((who, AGENT_PER_MINUTE), (f"{who}:{claims.subtenant_id}:{tool}", limit)):
+        for key, most in (
+            (who, DRY_RUNS_PER_MINUTE if claims.dry_run else AGENT_PER_MINUTE),
+            (f"{who}:{claims.subtenant_id}:{tool}", limit),
+        ):
             name = f"toolrate:{key}:{minute}"
             count = await redis.incr(name)
             await redis.expire(name, 120)

@@ -19,7 +19,8 @@ CHECKPOINTS = {"input", "model_input", "pre_tool", "tool_result", "output", "ing
 RANK = ["allow", "mask", "rewrite", "escalate", "block"]  # the strictest action wins
 MASKS = {"US_SSN": "[SSN]", "CREDIT_CARD": "[CARD]", "ACCOUNT_NUMBER": "[ACCOUNT]", "IBAN_CODE": "[ACCOUNT]"}
 CUT, MIN_WORDS = "[removed]", 3  # a message with fewer words left than this was only an attack
-SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+(?=\s|$)|\n|$)|[.!?]+\s*")
+# A dot inside an address or a number ends no sentence.
+SENTENCE = re.compile(r"(?:[^.!?\n]|(?<=[a-z0-9])\.(?=[a-z0-9]))+(?:[.!?]+(?=\s|$)|\n|$)|[.!?]+\s*")
 Classify = Callable[[str], float]
 Context = dict[str, Any]
 
@@ -73,6 +74,9 @@ def pii(config: dict[str, Any], _: Classify | None) -> Finder:
 def pattern(config: dict[str, Any], _: Classify | None) -> Finder:
     """Whole sentences in which any pattern matches, or for the cut action only the matching words."""
     compiled = [re.compile(p, re.I) for p in config["patterns"]]
+    fine = (
+        re.compile(config["unless"], re.I) if "unless" in config else None
+    )  # sentences that only look like a match
 
     def words(text: str, context: Context) -> list[Hit]:
         hits: list[Hit] = []
@@ -88,7 +92,9 @@ def pattern(config: dict[str, Any], _: Classify | None) -> Finder:
 
     def find(text: str, context: Context) -> list[Hit]:
         return [
-            Hit(m.start(), m.end()) for m in SENTENCE.finditer(text) if any(p.search(m[0]) for p in compiled)
+            Hit(m.start(), m.end())
+            for m in SENTENCE.finditer(text)
+            if any(p.search(m[0]) for p in compiled) and not (fine and fine.search(m[0]))
         ]
 
     return find
@@ -143,6 +149,7 @@ TYPES: dict[str, Callable[[dict[str, Any], Classify | None], Finder]] = {
 class Detector:
     def __init__(self, config: dict[str, Any], classify: Classify | None) -> None:
         self.id, self.action = config["id"], config.get("action", "rewrite")
+        self.skip_for = set(config.get("skip_for", []))  # guardrail profiles this rule is not meant for
         self.checkpoints = set(config.get("checkpoints") or [config["checkpoint"]])
         self.replacement, self.timeout_s = (
             config.get("replacement", ""),
@@ -190,12 +197,16 @@ class Engine:
     ) -> tuple[str, str, list[dict[str, Any]]]:
         """Returns action, transformed text and findings. Findings never contain the matched value."""
         context, findings, out, worst = context or {}, [], text, "allow"
-        for d in (d for d in self._detectors if checkpoint in d.checkpoints):
+        for d in self._detectors:
+            if checkpoint not in d.checkpoints or context.get("profile") in d.skip_for:
+                continue
             try:
                 hits = self._pool.submit(d.find, out, context).result(timeout=d.timeout_s)
             except Exception as exc:  # a timeout or any fault inside the detector
-                findings.append({"detector": d.id, "score": 0.0, "span": [0, 0], "error": type(exc).__name__})
+                fault = {"detector": d.id, "score": 0.0, "span": [0, 0], "error": type(exc).__name__}
+                findings.append(fault)
                 if d.closed(context.get("risk_tier")):
+                    fault["closed"] = True
                     return "block", "", findings
                 continue
             if not hits:

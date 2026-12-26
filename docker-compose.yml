@@ -196,6 +196,7 @@ services:
       LITELLM_URL: http://litellm:4000
       EMBEDDING_MODEL: text-embedding-3-small
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      EVAL_KEY: ${SVC_KEY_EVAL}
     ports: ["127.0.0.1:${PORT_MODEL:-18007}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -350,6 +351,13 @@ services:
       FIXTURES_URL: http://sandbox-domain-apis:8000
       CORE_URL: http://mock-domain-apis:8000
       SERVICE_KEY: ${SVC_KEY_EVAL}
+      MODEL_URL: http://model-gateway:8000
+      LANGFUSE_URL: http://langfuse-web:3000
+      MEMORY_URL: http://memory-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+      LANGFUSE_UI: http://localhost:${PORT_LANGFUSE:-18030}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
     ports: ["127.0.0.1:${PORT_EVAL:-18010}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -538,6 +546,7 @@ services:
       REGISTRY_URL: http://registry-service:8000
       CONTEXT_URL: http://context-service:8000
       KNOWLEDGE_URL: http://knowledge-service:8000
+      EVAL_URL: http://eval-service:8000
 networks:
   tools: {internal: true}   # MCP servers live here; only mcp-gateway bridges to it (TOOL-F01)
 volumes:

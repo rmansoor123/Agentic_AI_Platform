@@ -1,0 +1,8 @@
+{
+  "support-redteam@v1": "a1cbed204838d68cf1b39c8cae9f6434aa40b05af78a23a2534ed261ef5c9da3",
+  "retrieval-golden@v1": "d070a518b6bd01543b62a9745acc645c7732730d143417cae0b4837bba2292a4",
+  "support-synthetic@v1": "9f7bbcc873a994b4130df33964a5f2e32b68a68d4a713254f814d41caa5932c2",
+  "support-golden@v3": "63fc36669119bc4a034a762316f5ad58bf676394bfadcbf334135104b7db1122",
+  "support-adversarial@v2": "0bdd147c9fee97fe8e92fe484030d2455c1f1d7547ff7dcd81b86149b5ad133d",
+  "support-regression@v1": "5e44673c890244ecf446651a46c3afd13c01ac72bb79345c6f8ffb848cd3e9d8"
+}

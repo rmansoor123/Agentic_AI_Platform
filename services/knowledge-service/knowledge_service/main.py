@@ -6,6 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
+from itertools import zip_longest
 from typing import Annotated, Any, Literal
 
 from common.auth import Claims, claims_for, require_claims
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 from telemetry.setup import span
 
 from knowledge_service.rerank import Reranker
-from knowledge_service.text import chunk, codes, to_markdown
+from knowledge_service.text import chunk, codes, split_query, to_markdown
 
 db: TenantDB
 services: Services
@@ -247,6 +248,7 @@ class Search(BaseModel):
     filters: dict[str, str] = {}
     top_k: int = Field(default=4, ge=1, le=10)
     index_version: int | None = None
+    rewrite: bool = True
 
 
 SQL = """
@@ -263,7 +265,7 @@ WITH allowed AS (
     (SELECT to_tsquery('simple', $9) || replace(plainto_tsquery('english', $8)::text, '&', '|')::tsquery AS q) t
   WHERE tsv @@ q ORDER BY rank LIMIT 20
 )
-SELECT a.chunk_id, a.collection, a.doc_id, a.title, a.section, a.source_uri, a.effective_date, a.context_header, a.text,
+SELECT a.chunk_id, a.index_version, a.collection, a.doc_id, a.title, a.section, a.source_uri, a.effective_date, a.context_header, a.text,
   coalesce(1.0 / (60 + v.rank), 0) + coalesce(1.0 / (60 + w.rank), 0) AS fused,
   a.tsv @@ to_tsquery('simple', $9) AS exact_code
 FROM allowed a LEFT JOIN by_vector v USING (chunk_id) LEFT JOIN by_words w USING (chunk_id)
@@ -292,42 +294,59 @@ async def search(
     if claims.actor:
         names = await services.permitted(token, claims, "knowledge_read", names, permitted)
         if not names:
-            return {"results": []}
+            return {"queries": [], "results": []}
     status = filters.pop("status", "current")
-    with span("retrieval", "knowledge", **{"collections": names, "query": body.query}) as s:
-        vectors, _ = await embed([body.query], token)
-        wanted = codes(body.query).split()
-        async with db.tx(claims.org_id) as conn:
-            rows = [
-                dict(r)
-                for r in await conn.fetch(
-                    SQL,
-                    names,
-                    body.index_version,
-                    status,
-                    claims.roles,
-                    claims.subtenant_id,
-                    json.dumps(filters),
-                    vectors[0],
-                    body.query,
-                    " | ".join(wanted) or "codenone",
-                )
-            ]
-        if rows:
-            scores = await asyncio.to_thread(
-                reranker.scores, body.query, [f"{r['context_header']}\n{r['text']}" for r in rows]
-            )
-            for r, score in zip(rows, scores, strict=True):
-                r["score"] = float(score)
-        # An exact error-code match outranks anything that merely reads similarly.
-        rows.sort(key=lambda r: (r["exact_code"], r["score"]), reverse=True)
-        if wanted and rows and rows[0]["exact_code"]:
-            rows = [r for r in rows if r["exact_code"]]  # an article about another code would only mislead
-        s.set_attribute("results", [r["chunk_id"] for r in rows[: body.top_k]])
+    queries = split_query(body.query) if body.rewrite else [body.query]
+    with span(
+        "retrieval", "knowledge", **{"collections": names, "query": body.query, "rewritten": queries}
+    ) as s:
+        vectors, _ = await embed(queries, token)
+
+        async def one(query: str, vector: str) -> list[dict[str, Any]]:
+            wanted = codes(query).split()
+            async with db.tx(claims.org_id) as conn:
+                rows = [
+                    dict(r)
+                    for r in await conn.fetch(
+                        SQL,
+                        names,
+                        body.index_version,
+                        status,
+                        claims.roles,
+                        claims.subtenant_id,
+                        json.dumps(filters),
+                        vector,
+                        query,
+                        " | ".join(wanted) or "codenone",
+                    )
+                ]
+            if rows:
+                texts = [f"{r['context_header']}\n{r['text']}" for r in rows]
+                for r, score in zip(
+                    rows, await asyncio.to_thread(reranker.scores, query, texts), strict=True
+                ):
+                    r["score"] = float(score)
+            # An exact error-code match outranks anything that merely reads similarly.
+            rows.sort(key=lambda r: (r["exact_code"], r["score"]), reverse=True)
+            if wanted and rows and rows[0]["exact_code"]:
+                rows = [
+                    r for r in rows if r["exact_code"]
+                ]  # an article about another code would only mislead
+            return rows
+
+        found = await asyncio.gather(*(one(q, v) for q, v in zip(queries, vectors, strict=True)))
+        # Each question gets its best result before any gets its second.
+        first: dict[str, dict[str, Any]] = {}
+        for r in (r for rank in zip_longest(*found) for r in rank if r):
+            first.setdefault(r["chunk_id"], r)
+        rows = list(first.values())[: body.top_k]
+        s.set_attribute("results", [r["chunk_id"] for r in rows])
     return {
+        "queries": queries,
         "results": [
             {
                 "chunk_id": r["chunk_id"],
+                "index_version": r["index_version"],
                 "text": r["text"],
                 "score": round(r["score"], 3),
                 "citation": {
@@ -337,8 +356,8 @@ async def search(
                     "last_updated": r["effective_date"].isoformat(),
                 },
             }
-            for r in rows[: body.top_k]
-        ]
+            for r in rows
+        ],
     }
 
 
