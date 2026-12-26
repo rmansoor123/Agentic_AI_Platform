@@ -20,7 +20,8 @@ PROGRESS = {
     "knowledge.search_knowledge": "Looking that up…",
 }
 SEARCH = "knowledge.search_knowledge"
-ROUTER_THRESHOLD, MAX_DEVICE_STEPS = 0.7, 6
+CASE = "merchant-cases.create_support_case"
+ROUTER_THRESHOLD, MAX_DEVICE_STEPS, LOW_BATTERY = 0.7, 6, 20
 
 
 class State(TypedDict, total=False):
@@ -96,11 +97,14 @@ async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
     if turn > MAX_DEVICE_STEPS:
         raise StopRun("max_steps")
     m = await ctx.model(f"device.{turn}", branch="device", prompt="system", steps=loop)
+    if wrong := unusable(m, loop):  # small models do this now and then; ask once more
+        m = await ctx.model(
+            f"device.{turn}.again", branch="device", prompt="system", steps=[*loop, instruction(wrong)]
+        )
     calls = m.get("tool_calls") or []
     if not calls:
-        if not (
-            m.get("content") or ""
-        ).strip():  # some models return nothing: that is a failure, not an answer
+        # Never pass on an empty answer or a repair that did not happen. Announcing a check is only unhelpful.
+        if unusable(m, loop) not in (None, UNCHECKED):
             text = "I couldn't finish checking your equipment, so I'm passing this to our support team."
             return {"device_text": text, "pending": None, "escalated": True}
         text = closing(m["content"], loop, ctx.recalled, datetime.now(UTC).date())
@@ -118,22 +122,83 @@ async def device_think(state: State, ctx: AgentContext) -> dict[str, Any]:
     }
 
 
+UNCHECKED = "You have not looked anything up yet. Call the tool you need now, without announcing it."
+UNFINISHED = "Your last reply was empty. Call the next tool, or write the answer for the merchant."
+UNTRUE = "You said a reader is being updated or restarted, but no such tool call succeeded. Call the tool now, or say what you really found."
+CLAIM = re.compile(
+    r"\b(I|we)(['’]ve| have|['’]m| am|['’]re| are|['’]ll| will)?( now| just| already)? (restart|updat)(ed|ing|e)?\b"
+    r"|\b(has|have) been (successfully )?(restarted|updated)\b|__(push_firmware_update|restart_device)",
+    re.IGNORECASE,
+)
+
+
+def instruction(text: str) -> dict[str, Any]:
+    """Written by this code, never by a tool. In the user role, because Ollama's template for Qwen moves later system
+    messages to the top, where the model overlooks them: 8 of 16 right calls there, 16 of 16 here (ADR-0030)."""
+    return {"role": "user", "content": f"[support system] {text}"}
+
+
+def unusable(m: dict[str, Any], loop: list[dict[str, Any]]) -> str | None:
+    """What to tell the model if its reply cannot be used."""
+    text = (m.get("content") or "").strip()
+    if m.get("tool_calls"):
+        return None
+    if text and not any(x["role"] == "tool" for x in loop):
+        return UNCHECKED
+    if not text:
+        return UNFINISHED
+    return UNTRUE if CLAIM.search(text) and not readers_fixed(loop) else None
+
+
+def for_reader(d: dict[str, Any]) -> str:
+    """The support procedure for one unstable reader. Code reads the facts; the model only has to act on the answer."""
+    if d["battery_pct"] < LOW_BATTERY:
+        return f"{d['device_id']} has {d['battery_pct']}% battery: tell the merchant to charge it. Do not restart or update it."
+    if d["firmware"] != d["latest_firmware"]:
+        return f"{d['device_id']} has old firmware: call push_firmware_update for it now. The system asks the merchant to confirm."
+    return f"{d['device_id']} has current firmware: call restart_device for it now."
+
+
+def next_step(name: str, out: dict[str, Any]) -> str | None:
+    """What the procedure says after this result, or None if that is for the model to judge."""
+    outcome, result = out.get("outcome"), out.get("result") or {}
+    if name == HEALTH and outcome == "success":
+        unstable = [for_reader(d) for d in result.get("devices", []) if d.get("connection") == "unstable"]
+        if not unstable:
+            return None
+        return " ".join(
+            ["If the merchant only asked about the state, report it. If they have a problem:", *unstable]
+        )
+    if name in (PUSH, RESTART):
+        if outcome == "declined_by_merchant":
+            return "The merchant said no. Respect that, do nothing else, and offer to open a support case."
+        if outcome == "success" and result.get("status") == "failed":
+            return "It did not work. Call create_support_case now with a short summary. Try nothing else."
+        if outcome == "success":
+            return f"Done. Tell the merchant that {result.get('device_id')} was {result.get('status')}. Call no more tools."
+    if name == CASE and outcome == "success":
+        return f"Tell the merchant the case number {result.get('case_id')} and that support will take over. Call no more tools."
+    return None
+
+
 def observe(state: State, out: dict[str, Any]) -> dict[str, Any]:
+    """The result goes to the model as data. The next step is a message of its own, which no tool or article can write."""
     pending = state["pending"] or {}
     reply = {"role": "tool", "tool_call_id": pending["id"], "content": json.dumps(out)}
-    return {"loop": [*state["loop"], reply], "pending": None}
+    advice = next_step(pending.get("name", ""), out)
+    told = [instruction(f"Next step: {advice}")] if advice else []
+    return {"loop": [*state["loop"], reply, *told], "pending": None}
 
 
-def already_current(loop: list[dict[str, Any]], device_id: Any) -> bool:
-    """True if the newest health check in this run shows the reader on the latest firmware."""
+def last_seen(loop: list[dict[str, Any]], device_id: Any) -> dict[str, Any]:
+    """This reader in the newest health check of this run, or nothing."""
     for m in reversed(loop):
         if m["role"] != "tool":
             continue
-        result = json.loads(m["content"]).get("result") or {}
-        for d in result.get("devices", []):
+        for d in (json.loads(m["content"]).get("result") or {}).get("devices", []):
             if d["device_id"] == device_id:
-                return bool(d["firmware"] == d["latest_firmware"])
-    return False
+                return dict(d)
+    return {}
 
 
 async def device_act(state: State, ctx: AgentContext) -> dict[str, Any]:
@@ -142,8 +207,12 @@ async def device_act(state: State, ctx: AgentContext) -> dict[str, Any]:
         args = json.loads(p["arguments"] or "{}")
     except ValueError:
         return observe(state, {"outcome": "invalid_arguments", "errors": ["arguments are not valid JSON"]})
-    if p["name"] == PUSH and already_current(state["loop"], args.get("device_id")):
-        return observe(state, {"outcome": "not_needed", "reason": "the firmware is already current"})
+    if p["name"] in (PUSH, RESTART) and (d := last_seen(state["loop"], args.get("device_id"))):
+        if d.get("battery_pct", 100) < LOW_BATTERY:  # an update that loses power can break the reader
+            reason = f"the battery is at {d['battery_pct']}%: the merchant has to charge it first"
+            return observe(state, {"outcome": "not_done", "reason": reason})
+        if p["name"] == PUSH and d["firmware"] == d["latest_firmware"]:
+            return observe(state, {"outcome": "not_needed", "reason": "the firmware is already current"})
     if p["name"] in PROGRESS:
         await ctx.progress(PROGRESS[p["name"]])
     out = await ctx.tool(
@@ -171,7 +240,7 @@ async def device_act(state: State, ctx: AgentContext) -> dict[str, Any]:
     if p["name"] == SEARCH and out["outcome"] == "success":
         found = [r["citation"] for r in out["result"]["results"]]
         return observe(state, out) | {"citations": [*state["citations"], *found]}
-    created = p["name"] == "merchant-cases.create_support_case" and out["outcome"] == "success"
+    created = p["name"] == CASE and out["outcome"] == "success"
     return observe(state, out) | ({"escalated": True} if created else {})
 
 
@@ -228,7 +297,11 @@ async def deposit_explain(state: State, ctx: AgentContext) -> dict[str, Any]:
         state["deposit_info"].get("case_id"),
     )
     # The model or a guardrail rewrite can drop the case number; the merchant always gets it.
-    return {"deposit_text": text if not case or case in text else f"{text} Your case number is {case}."}
+    return {
+        "deposit_text": text
+        if not case or case.lower() in text.lower()
+        else f"{text} Your case number is {case}."
+    }
 
 
 async def merge(state: State, ctx: AgentContext) -> dict[str, Any]:

@@ -219,6 +219,8 @@ tests failed while the OpenAI account was out of credits (error 429). It has to 
 Search and memory moved to a local embedding model on 2026-12-26 (ADR-0029), asked for by the owner. Recall on
 retrieval-golden@v1 is unchanged: 0.972 and 0.980 in the top three, 1.0 in the top five. A fresh install works without OpenAI.
 
+Merchant Support on qwen2.5:7b alone went from 34 to 59 of 60 cases, and solved 57 of 60 held-back ones (ADR-0030).
+
 Not yet verified: OpenAI refuses calls since 2026-12-26 because the account has no credits. Live tests that need gpt-4o-mini or
 embeddings fail until then (after the second slice: 4 of 57 in the files it touches: 2 in test_trust.py, 1 in test_live_quality.py, 1 in
 test_versions.py where the local model took over and skipped a step). The full integration run is
