@@ -1,0 +1,20 @@
+:root{--ink:#1a1a1a;--soft:#5b625e;--line:#d5dad7;--go:#1f6b4a;--stop:#8a2f2f;--warn:#8a4b08}
+*{box-sizing:border-box}
+body{margin:0;background:#eef0ef;color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:0 0 8px}h3{font-size:16px;margin:0}
+p{margin:0 0 8px}.soft{color:var(--soft)}.good{color:var(--go);font-weight:600}.bad{color:var(--stop);font-weight:600}.warn{color:var(--warn);font-weight:600}
+section{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px 0;min-width:0}
+.fields{display:flex;flex-wrap:wrap;gap:12px;align-items:end}label{display:block;flex:1 1 180px;color:var(--soft)}
+input,select{display:block;width:100%;min-height:44px;padding:8px;font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:6px;margin-top:4px}
+button,a.button{display:inline-flex;align-items:center;min-height:44px;font:inherit;padding:8px 16px;border-radius:6px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;text-decoration:none}
+button.go{background:var(--go);border-color:var(--go);color:#fff}button.stop{background:var(--stop);border-color:var(--stop);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:500;color:var(--soft)}td.n,th.n{text-align:right}
+.id{overflow-wrap:anywhere}
+ol.events{list-style:none;margin:0;padding:0}ol.events li{display:grid;grid-template-columns:104px 1fr;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+ol.events time{color:var(--soft);font-variant-numeric:tabular-nums}ol.events p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+:focus-visible{outline:3px solid #7fb79c;outline-offset:2px}
+dialog{border:1px solid var(--line);border-radius:8px;padding:20px;max-width:440px}dialog::backdrop{background:#0006}
+@media(max-width:520px){ol.events li{grid-template-columns:1fr}}

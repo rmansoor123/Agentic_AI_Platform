@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agent versions</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css">
 <style>
 :root{--ink:#1a1a1a;--soft:#5b625e;--line:#d5dad7;--go:#1f6b4a;--stop:#8a2f2f}
 *{box-sizing:border-box}
@@ -12,9 +12,9 @@ main{max-width:960px;margin:0 auto;padding:32px 16px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:0 0 4px}h3{font-size:16px;margin:16px 0 4px}
 p{margin:0 0 8px}.soft{color:var(--soft)}
 .cols{display:grid;grid-template-columns:260px 1fr;gap:16px;margin-top:16px}
-nav button{display:block;width:100%;text-align:left;font:inherit;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;color:inherit}
-nav button[aria-current=true]{border-color:var(--ink)}
-nav small{display:block;color:var(--soft)}
+nav#versions button{display:block;width:100%;text-align:left;font:inherit;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;color:inherit}
+nav#versions button[aria-current=true]{border-color:var(--ink)}
+nav#versions small{display:block;color:var(--soft)}
 article{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
 .pass{color:var(--go);font-weight:600}.fail{color:var(--stop);font-weight:600}
 .wide{overflow-x:auto}
@@ -33,6 +33,7 @@ li{overflow-wrap:anywhere;margin-bottom:4px}ul{padding-left:20px;margin:4px 0}
 <p id="state" role="status" class="soft">Loading…</p>
 <div class="cols"><nav id="versions" aria-label="Versions"></nav><article id="card" hidden></article></div>
 </main>
+<script src="nav.js"></script>
 <script>
 const $=id=>document.getElementById(id), agent=new URLSearchParams(location.search).get('agent')||'merchant-support';
 const el=(tag,text,cls)=>{const e=document.createElement(tag); if(text!==undefined&&text!==null)e.textContent=text; if(cls)e.className=cls; return e};
@@ -73,7 +74,7 @@ function show(v){
     if(live)live.inService=true;
     $('state').textContent=rows.length+(rows.length===1?' version':' versions');
     for(const v of rows){const b=el('button',v.semver);b.append(el('small',stage(v)),el('small',v.decision?(v.decision==='pass'?'Passed':'Blocked'):'No scorecard',v.decision||''));
-      b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.removeAttribute('aria-current'));b.setAttribute('aria-current','true');show(v)};
+      b.onclick=()=>{document.querySelectorAll('#versions button').forEach(x=>x.removeAttribute('aria-current'));b.setAttribute('aria-current','true');show(v)};
       $('versions').append(b);if(v===(rows.find(x=>x.report)||rows[0]))b.click()}
   }catch(e){$('state').textContent=e.message}
 })();

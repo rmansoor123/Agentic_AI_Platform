@@ -151,6 +151,7 @@ services:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_URL: postgresql://svc_audit:${DB_PW_AUDIT:?run make env}@postgres:5432/platform
+      TENANT_KEK: ${TENANT_KEK:?run make env}
     ports: ["127.0.0.1:${PORT_AUDIT:-18013}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -316,6 +317,8 @@ services:
       APPROVAL_URL: http://approval-service:8000
       IDENTITY_URL: http://identity-service:8000
       RUNTIME_URL: http://agent-runtime:8000
+      AUDIT_URL: http://audit-service:8000
+      FINOPS_URL: http://finops-service:8000
     ports: ["127.0.0.1:${PORT_CHANNEL:-18000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}

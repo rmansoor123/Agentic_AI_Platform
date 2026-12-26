@@ -24,7 +24,7 @@ from fastapi import Depends, FastAPI, Header
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langgraph.types import Command
-from platform_sdk.agent import AgentContext, AgentGraph, StopRun
+from platform_sdk.agent import AgentContext, AgentGraph, StopRun, needs_person
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
@@ -311,6 +311,12 @@ async def execute(
             if not state["answer"].strip():
                 raise StopRun("empty_answer")
             outcome = state.get("outcome") or ("escalated" if state.get("escalated") else "resolved")
+            if outcome == "resolved" and needs_person(attempts):
+                handed = (
+                    "Part of our service is switched off right now, so I've passed this to our support team."
+                )
+                await finish("escalated", f"{state['answer'].rstrip()}\n\n{handed}", "tool_switched_off")
+                return
             await finish(outcome, state["answer"])
         except StopRun as stop:
             s.set_attribute("run.stopped", stop.reason)

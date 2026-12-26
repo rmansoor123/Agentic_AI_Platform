@@ -28,6 +28,19 @@ class Services:
         **params: str,
     ) -> Any:
         """service is the env prefix, e.g. REGISTRY for REGISTRY_URL."""
+        return (await self.fetch(method, service, path, token, body, headers, params)).json()
+
+    async def fetch(
+        self,
+        method: str,
+        service: str,
+        path: str,
+        token: str,
+        body: Any = None,
+        headers: dict[str, str] | None = None,
+        params: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """The whole answer, for files. Everything else uses call."""
         try:
             r = await self._http.request(
                 method,
@@ -45,7 +58,7 @@ class Services:
             except (ValueError, KeyError, TypeError):
                 code, detail = "UPSTREAM_ERROR", f"{service.lower()} returned {r.status_code}"
             raise PlatformError(code if code in STATUS else "UPSTREAM_ERROR", detail)
-        return r.json()
+        return r
 
     async def permitted(
         self, token: str, claims: Claims, kind: str, items: list[str], allowed: list[str]

@@ -356,6 +356,21 @@ async def switches(claims: Admin) -> list[dict[str, Any]]:
     return [dict(r) | {"active": r["reversed_at"] is None} for r in rows]
 
 
+@app.get("/v1/kill-switch/targets")
+async def switch_targets(claims: Admin) -> dict[str, list[dict[str, str]]]:
+    """Everything that can be switched off, so nobody has to type an ID in an emergency."""
+    find = {
+        "tool": "SELECT name AS target, name AS label FROM tools ORDER BY name",
+        "version": "SELECT v.version_id AS target, a.name || ' ' || v.semver AS label FROM agent_versions v JOIN agents a USING (org_id, agent_id)"
+        " WHERE v.stage='live' OR v.canary_percent>0 ORDER BY a.name, v.live_at DESC NULLS LAST",
+        "agent": "SELECT name AS target, name AS label FROM agents ORDER BY name",
+        "model": "SELECT model_id AS target, model_id AS label FROM model_catalog WHERE status='active' ORDER BY model_id",
+        "tenant": "SELECT org_id AS target, name AS label FROM organizations",
+    }
+    async with db.tx(claims.org_id) as conn:
+        return {level: [dict(r) for r in await conn.fetch(query)] for level, query in find.items()}
+
+
 # Usable versions only. When the newest is switched off, the one before it takes over.
 USABLE = """v.status='active' AND i.status='active' AND NOT EXISTS (
   SELECT 1 FROM kill_switches k WHERE k.reversed_at IS NULL AND (k.level, k.target) IN

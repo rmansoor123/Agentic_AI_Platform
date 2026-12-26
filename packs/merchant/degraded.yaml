@@ -1,0 +1,10 @@
+# What a merchant sees when the assistant cannot answer (CHAN-F10). channel-gateway reads it at start, so it needs no
+# other service. The first article whose words appear in the message is shown.
+message: The assistant is not available right now. Here is what usually helps, and how to reach a person.
+contact: {label: Call merchant support, phone: "+1 555 0100", hours: "Every day, 6 am to 10 pm Eastern"}
+articles:
+  - {file: help-center/kb_ble_01.md, words: [reader, disconnect, bluetooth, firmware, device, terminal]}
+  - {file: help-center/kb_dep_timing.md, words: [deposit, payout, money, bank, transfer, arrive]}
+  - {file: help-center/kb_printer.md, words: [printer, receipt, paper]}
+  - {file: help-center/kb_refund.md, words: [refund, return]}
+  - {file: help-center/kb_wifi.md, words: [wifi, internet, network, offline]}

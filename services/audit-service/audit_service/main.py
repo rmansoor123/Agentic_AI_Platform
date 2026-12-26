@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from common.audit import note
@@ -14,6 +15,8 @@ from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
+
+from audit_service.timeline import reconstruct
 
 db: TenantDB
 SOURCES = {
@@ -74,6 +77,35 @@ async def timeline(trace_id: str, claims: Auditor) -> list[dict[str, Any]]:
     if not rows:
         raise PlatformError("NOT_FOUND", "no audit entries for this trace")
     return [dict(r) | {"payload": json.loads(r["payload"])} for r in rows]
+
+
+@app.get("/v1/interactions")
+async def interactions(claims: Auditor) -> list[dict[str, Any]]:
+    """The latest real conversations, to pick one from. No text."""
+    async with db.tx(claims.org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT r.trace_id, r.created_at, r.subtenant_id, r.status, r.outcome, a.name AS agent, v.semver AS version FROM runs r"
+            " JOIN agent_versions v USING (org_id, version_id) JOIN agents a ON (a.org_id, a.agent_id) = (v.org_id, v.agent_id)"
+            " WHERE NOT r.dry_run ORDER BY r.created_at DESC LIMIT 50"
+        )
+    return [dict(r) for r in rows]
+
+
+@app.get("/v1/traces/{trace_id}/evidence")
+async def evidence(trace_id: str, claims: Auditor) -> dict[str, Any]:
+    """Everything recorded about one interaction, in order, with the versions that produced it (TRUST-F26).
+
+    Reading it is itself recorded, because it shows what the customer wrote."""
+    async with db.tx(claims.org_id) as conn:
+        await conn.execute("SET LOCAL timezone = 'UTC'")
+        pack = await reconstruct(conn, trace_id)
+        await note(conn, claims, "evidence.viewed", {"trace_id": trace_id})
+    body = json.dumps(pack, sort_keys=True, default=str)
+    return pack | {
+        "exported_by": claims.sub,
+        "exported_at": datetime.now(UTC),
+        "sha256": hashlib.sha256(body.encode()).hexdigest(),
+    }
 
 
 @app.get("/v1/verify")

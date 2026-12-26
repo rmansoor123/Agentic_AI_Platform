@@ -25,6 +25,13 @@ audit:
   kill_switches: S
   agent_identities: S
   scorecards: S
+  agents: S
+  agent_versions: S
+  runs: S          # the rest is for the audit view, which shows one whole interaction
+  messages: S
+  cost_records: S
+  context_snapshots: S
+  tenant_keys: S
 guardrail: {guardrail_events: I}
 model: {cost_records: SI, model_catalog: SIU, audit_events: I}
 context: {prompts: SI, sessions: S, session_summaries: SIU, context_snapshots: SI, tenant_keys: SI}

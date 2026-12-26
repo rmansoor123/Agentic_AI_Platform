@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Off switch</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Off switch</h1>
+<p class="soft">Stops something from the next call on. Nothing has to be redeployed, and every switch is recorded.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<section><h2>Switched off now</h2><div id="active"></div></section>
+<section><h2>Switch something off</h2>
+<form id="form"><div class="fields">
+<label>What<select id="level"><option value="tool">A tool</option><option value="version">An agent version</option><option value="agent">An agent</option><option value="model">A model</option><option value="tenant">Everything in this organization</option></select></label>
+<label>Which one<select id="target"></select></label>
+<label>Why<input id="reason" required minlength="3" maxlength="500" autocomplete="off"></label>
+<button class="stop">Switch off…</button></div><p id="effect" class="soft" style="margin:12px 0 0"></p></form></section>
+<section><h2>History</h2><div id="past"></div></section>
+<dialog id="ask" aria-labelledby="ask-title"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="fields"><button id="yes" class="stop"></button><button id="no">Cancel</button></div></dialog>
+</main>
+<script src="nav.js"></script>
+<script src="portal.js"></script>
+<script>
+const EFFECT={tool:'Agents can no longer use this tool. They say so and offer a person.',version:'The previous version takes over new conversations.',agent:'The agent stops. Users see help articles and the support number.',model:'Another model of the same tier takes over, if there is one.',tenant:'Every agent in the organization stops.'};
+let targets={};
+const name=(l,t)=>targets[l]?.find(x=>x.target===t)?.label||t;
+function choose(){$('target').replaceChildren(...(targets[$('level').value]||[]).map(x=>{const o=el('option',x.label);o.value=x.target;return o}));$('effect').textContent=EFFECT[$('level').value]}
+function confirmed(title,text,button,cls){$('ask-title').textContent=title;$('ask-text').textContent=text;$('yes').textContent=button;$('yes').className=cls;$('ask').showModal();
+  return new Promise(done=>{const end=v=>{$('ask').close();done(v)};$('yes').onclick=()=>end(true);$('no').onclick=()=>end(false);$('ask').oncancel=()=>done(false)})}
+async function flip(level,target,active,reason){
+  try{await load('kill-switch',{level,target,active,reason});await refresh();$('state').textContent=name(level,target)+(active?' is off.':' is back on.')}
+  catch(e){$('state').textContent=e.message}}
+async function refresh(){
+  const rows=await load('kill-switch'),on=rows.filter(r=>r.active);
+  $('state').textContent=on.length?on.length+' switched off':'Everything is on.';
+  $('active').replaceChildren(on.length?table(['What','Why','Since','By',''],on.map(r=>{const b=el('button','Switch back on');
+    b.onclick=async()=>{if(await confirmed(`Switch ${name(r.level,r.target)} back on?`,'It is used again from the next call.','Switch back on','go'))flip(r.level,r.target,false,r.reason)};
+    return[`${r.level}: ${name(r.level,r.target)}`,r.reason,when(r.created_at),r.created_by,b]})):el('p','Nothing.','soft'));
+  const past=rows.filter(r=>!r.active);
+  $('past').replaceChildren(past.length?table(['What','Why','Off','By','Back on','By'],past.slice(0,50).map(r=>[`${r.level}: ${name(r.level,r.target)}`,r.reason,when(r.created_at),r.created_by,when(r.reversed_at),r.reversed_by])):el('p','Nothing has been switched off before.','soft'))}
+$('level').onchange=choose;
+$('form').onsubmit=async e=>{e.preventDefault();const l=$('level').value,t=$('target').value,why=$('reason').value.trim();
+  if(await confirmed(`Switch off ${name(l,t)}?`,EFFECT[l],'Switch off','stop')){await flip(l,t,true,why);$('reason').value=''}};
+(async()=>{try{targets=await load('kill-switch/targets');choose();await refresh()}catch(e){$('state').textContent=e.message}})();
+</script>
+</body>
+</html>

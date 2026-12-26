@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Risk review queue</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css">
 <style>
 :root{--ink:#1a1a1a;--soft:#5b625e;--line:#d5dad7;--go:#1f6b4a;--stop:#8a2f2f}
 *{box-sizing:border-box}
@@ -30,6 +30,7 @@ button:disabled{opacity:.5;cursor:default}
 <p id="state" role="status" class="soft">Loading…</p>
 <div id="list"></div>
 </main>
+<script src="nav.js"></script>
 <script>
 const $=id=>document.getElementById(id), shown=new Map(); let token='';
 const el=(tag,text,cls)=>{const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e};

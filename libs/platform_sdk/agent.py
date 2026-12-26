@@ -172,7 +172,10 @@ class AgentContext:
                 break
             if attempt < TOOL_RETRIES:
                 await asyncio.sleep(0.5 * 2**attempt)
-        self.attempts.append({"tool": name, "outcome": out["outcome"], "signature": signature})
+        attempt_made = {"tool": name, "outcome": out["outcome"], "signature": signature}
+        if "tool_disabled" in out.get("reasons", []):
+            attempt_made["switched_off"] = True
+        self.attempts.append(attempt_made)
         return out
 
     async def request_approval(
@@ -241,6 +244,11 @@ class AgentContext:
 
 
 Node = Callable[[Any, AgentContext], Awaitable[dict[str, Any]]]
+
+
+def needs_person(attempts: list[dict[str, Any]]) -> bool:
+    """The agent wanted a tool that an operator switched off. Whatever it says next, the job is not done (TRUST-F31)."""
+    return any(a.get("switched_off") for a in attempts)
 
 
 class AgentGraph:

@@ -42,7 +42,7 @@ QUERIES: list[tuple[tuple[str, ...], tuple[str, ...], str]] = [  # metric names,
         ),
         ("agent", "version", "window"),
         "SELECT a.name AS agent, v.semver AS version, w.win AS window, count(*) AS agent_runs,"
-        " count(*) FILTER (WHERE r.status='failed' OR r.error IS NOT NULL) AS agent_runs_failed,"
+        " count(*) FILTER (WHERE r.status='failed' OR r.error <> 'tool_switched_off') AS agent_runs_failed,"
         " count(*) FILTER (WHERE r.outcome='escalated') AS agent_runs_escalated,"
         " percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.answered_at - r.created_at)) AS agent_latency_p50_seconds,"
         " percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.answered_at - r.created_at)) AS agent_latency_p95_seconds"
@@ -83,12 +83,13 @@ QUERIES: list[tuple[tuple[str, ...], tuple[str, ...], str]] = [  # metric names,
         "SELECT g.checkpoint, g.action, w.win AS window, count(*) AS guardrail_actions FROM guardrail_events g"
         f" JOIN {WINDOWS} ON g.created_at > now() - w.len WHERE NOT g.dry_run GROUP BY 1,2,3",
     ),
+    # The classifier called injection.model only takes notes, and ordinary messages trip it too often (ADR-0018).
     (
         ("guardrail_attacks",),
         ("checkpoint", "window"),
         "SELECT g.checkpoint, w.win AS window, count(*) AS guardrail_attacks FROM guardrail_events g"
         f" JOIN {WINDOWS} ON g.created_at > now() - w.len WHERE NOT g.dry_run AND (g.action='block' OR EXISTS"
-        " (SELECT 1 FROM jsonb_array_elements(g.findings) f WHERE f->>'detector' LIKE 'injection%')) GROUP BY 1,2",
+        " (SELECT 1 FROM jsonb_array_elements(g.findings) f WHERE f->>'detector' LIKE 'injection%' AND f->>'detector' <> 'injection.model')) GROUP BY 1,2",
     ),
     (
         ("tool_calls",),

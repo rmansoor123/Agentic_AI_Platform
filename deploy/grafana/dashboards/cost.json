@@ -162,6 +162,18 @@
      },
      "noValue": "none",
      "min": 0,
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "none",
+         "color": "#9c9c9c"
+        }
+       }
+      }
+     ],
      "decimals": 1,
      "thresholds": {
       "mode": "absolute",

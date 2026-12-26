@@ -6,8 +6,10 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import yaml
 from common.auth import Claims, require_claims
 from common.clients import Services
 from common.config import env
@@ -17,7 +19,7 @@ from common.service import create_app
 from common.tenancy import TenantDB, owned_session
 from common.vault import seal, unseal_rows
 from fastapi import Depends, FastAPI, Header, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
@@ -388,6 +390,58 @@ async def agent_versions(name: str, _: User, authorization: Auth) -> list[dict[s
         "GET", "REGISTRY", f"/v1/agents/{name}/versions", authorization.split(" ", 1)[1]
     )
     return out
+
+
+def fallback() -> dict[str, Any]:
+    """Help that needs no other service. Read once at start from the pack that this deployment serves (CHAN-F10)."""
+    pack = Path(env("PACK_DIR", "packs/merchant"))
+    out: dict[str, Any] = yaml.safe_load((pack / "degraded.yaml").read_text())
+    for article in out["articles"]:
+        _, head, text = (pack / "knowledge" / article.pop("file")).read_text().split("---\n", 2)
+        sections = re.split(r"^## (.+)\n", text, flags=re.M)[1:]
+        article["title"] = yaml.safe_load(head)["title"]
+        article["sections"] = [
+            {"title": t, "text": s.strip()} for t, s in zip(sections[::2], sections[1::2], strict=True)
+        ]
+    return out
+
+
+HELP = fallback()
+
+
+@app.get("/v1/help")
+async def help_without_the_assistant() -> dict[str, Any]:
+    """Public help text and the support number. Pages load it at the start, so they have it when something fails."""
+    return HELP
+
+
+# What the portal pages may reach. The service behind each path checks what this person may do.
+PORTAL = [
+    ("GET", r"kill-switch(/targets)?", "REGISTRY"),
+    ("POST", r"kill-switch", "REGISTRY"),
+    ("GET", r"interactions", "AUDIT"),
+    ("GET", r"traces/trc_[0-9A-Z]{26}/evidence", "AUDIT"),
+    ("GET", r"verify", "AUDIT"),
+    ("GET", r"incidents", "FINOPS"),
+    ("GET", r"showback", "FINOPS"),
+]
+
+
+@app.api_route("/v1/portal/{path:path}", methods=["GET", "POST"])
+async def portal(path: str, request: Request, _: User, authorization: Auth) -> Response:
+    found = next((s for m, p, s in PORTAL if m == request.method and re.fullmatch(p, path)), None)
+    if found is None:
+        raise PlatformError("NOT_FOUND", "no such page")
+    try:
+        body = json.loads(await request.body()) if request.method == "POST" else None
+    except ValueError as exc:
+        raise PlatformError("INVALID_REQUEST", "the request is not JSON") from exc
+    token = authorization.split(" ", 1)[1]
+    r = await services.fetch(
+        request.method, found, f"/v1/{path}", token, body, params=dict(request.query_params)
+    )
+    keep = {k: r.headers[k] for k in ("content-type", "content-disposition") if k in r.headers}
+    return Response(r.content, r.status_code, keep)
 
 
 app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))

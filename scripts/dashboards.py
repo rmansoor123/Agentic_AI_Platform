@@ -29,6 +29,10 @@ def panel(
 ) -> dict[str, Any]:
     color = {"mode": "thresholds"} if limits else {"mode": "fixed", "fixedColor": BLUE}
     defaults: dict[str, Any] = {"unit": unit, "color": color, "noValue": "none", "min": 0}
+    if limits:
+        defaults["mappings"] = [
+            {"type": "special", "options": {"match": "null", "result": {"text": "none", "color": "#9c9c9c"}}}
+        ]
     if decimals is not None:
         defaults["decimals"] = decimals
     if limits:
@@ -64,7 +68,14 @@ def panel(
         ],
     }  # fmt: skip
     if kind == "table":
-        hide = {"Time": True, "__name__": True, "instance": True, "job": True, "org": True, "window": True}
+        hide = {k: True for k in ("Time", "__name__", "instance", "job", "org", "window")}
+        defaults["custom"] = {"filterable": False, "minWidth": 90}
+        overrides.append(
+            {
+                "matcher": {"id": "byName", "options": "tool"},
+                "properties": [{"id": "custom.width", "value": 330}],
+            }
+        )
         out["transformations"] = [{"id": "organize", "options": {"excludeByName": hide}}]
     return out
 

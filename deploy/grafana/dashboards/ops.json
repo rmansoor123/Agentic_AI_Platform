@@ -113,6 +113,18 @@
      },
      "noValue": "none",
      "min": 0,
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "none",
+         "color": "#9c9c9c"
+        }
+       }
+      }
+     ],
      "decimals": 1,
      "thresholds": {
       "mode": "absolute",
@@ -177,6 +189,18 @@
      },
      "noValue": "none",
      "min": 0,
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "none",
+         "color": "#9c9c9c"
+        }
+       }
+      }
+     ],
      "decimals": 1,
      "thresholds": {
       "mode": "absolute",
@@ -237,6 +261,18 @@
      },
      "noValue": "none",
      "min": 0,
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "none",
+         "color": "#9c9c9c"
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -466,9 +502,26 @@
       "fixedColor": "#338ced"
      },
      "noValue": "none",
-     "min": 0
+     "min": 0,
+     "custom": {
+      "filterable": false,
+      "minWidth": 90
+     }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "tool"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 330
+       }
+      ]
+     }
+    ]
    },
    "options": {},
    "targets": [
@@ -567,9 +620,26 @@
       "fixedColor": "#338ced"
      },
      "noValue": "none",
-     "min": 0
+     "min": 0,
+     "custom": {
+      "filterable": false,
+      "minWidth": 90
+     }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "tool"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 330
+       }
+      ]
+     }
+    ]
    },
    "options": {},
    "targets": [

@@ -6,7 +6,7 @@ from common.auth import Claims
 from common.errors import PlatformError
 from langgraph.graph import StateGraph
 from merchant_agents import support
-from platform_sdk.agent import MAX_STEPS, AgentContext, StopRun
+from platform_sdk.agent import MAX_STEPS, AgentContext, StopRun, needs_person
 
 
 class FakeServices:
@@ -128,3 +128,16 @@ async def test_a_short_context_outage_does_not_end_the_run(monkeypatch):
 
     monkeypatch.setattr(FakeServices, "call", flaky)
     assert (await context(services).model("s", branch="b", prompt="p"))["content"] == "ok"
+
+
+@pytest.mark.req("TRUST-F31")
+async def test_a_switched_off_tool_means_a_person_is_needed():
+    ctx = context()
+
+    async def off(name, args, meta):
+        return {"outcome": "denied", "reasons": ["tool_disabled"]}
+
+    ctx._call_gateway = off
+    assert not needs_person(ctx.attempts)
+    await ctx.tool("a.b", {}, call_key="k")
+    assert needs_person(ctx.attempts)

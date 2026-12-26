@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audit</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<main>
+<h1>Audit</h1>
+<p class="soft">Everything recorded about one conversation, in order. Opening one is recorded too.</p>
+<p id="state" role="status" class="soft">Loading…</p>
+<section><form id="find" class="fields"><label>Trace ID<input id="trace" placeholder="trc_…" autocomplete="off" pattern="trc_[0-9A-Z]{26}" required></label><button class="go">Open</button></form></section>
+<section id="one" hidden><h2 id="title"></h2><div id="facts"></div><p style="margin:16px 0"><button id="pack">Download evidence pack</button></p><ol class="events" id="events"></ol></section>
+<section><h2>Recent conversations</h2><div id="recent"></div></section>
+<section><h2>Is the record complete?</h2><p>Every entry is chained to the one before it. This recalculates the whole chain.</p><button id="verify">Check the chain</button><p id="chain" role="status"></p></section>
+</main>
+<script src="nav.js"></script>
+<script src="portal.js"></script>
+<script>
+let pack;
+const facts=f=>Object.entries(f).filter(([,v])=>v!==null&&v!==''&&!(Array.isArray(v)&&!v.length)).map(([k,v])=>k==='text'?v:`${k.replaceAll('_',' ')}: ${Array.isArray(v)?v.join(', '):typeof v==='object'?JSON.stringify(v):v}`).join('\n');
+async function open(id){
+  $('state').textContent='Loading…';
+  try{pack=await load(`traces/${id}/evidence`)}catch(e){$('state').textContent=e.message;$('one').hidden=true;return}
+  $('state').textContent='';$('one').hidden=false;$('trace').value=id;
+  const i=pack.interaction,v=pack.versions;
+  $('title').textContent=i?`${v.agent}, ${when(i.created_at)}`:id;
+  $('facts').replaceChildren(el('p',pack.records_intact?'✓ The audit entries are unchanged since they were written.':'✕ An audit entry was changed after it was written.',pack.records_intact?'good':'bad'));
+  if(i)$('facts').append(table(['Part','Version'],[['Agent',v.agent],...Object.entries(v.prompts).map(([k,x])=>['Prompt: '+k.replaceAll('_',' '),x]),['Models',v.models.join(', ')||'none'],['Policies',v.policies.join(', ')||'none'],['Ended as',[i.outcome||i.status,i.error].filter(Boolean).join(', ')]]));
+  $('events').replaceChildren(...pack.events.map(e=>{const li=el('li'),t=el('time',new Date(e.at).toLocaleTimeString()),d=el('div');t.dateTime=e.at;d.append(el('h3',e.title));const f=facts(e.facts);if(f)d.append(el('p',f,e.kind==='message'?'':'soft'));li.append(t,d);return li}));
+  $('one').scrollIntoView()}
+$('find').onsubmit=e=>{e.preventDefault();open($('trace').value.trim())};
+$('pack').onclick=()=>save(`evidence-${pack.trace_id}.json`,new Blob([JSON.stringify(pack,null,1)],{type:'application/json'}));
+$('verify').onclick=async()=>{$('verify').disabled=true;$('chain').textContent='Checking…';
+  try{const v=await load('verify');$('chain').className=v.ok?'good':'bad';$('chain').textContent=v.ok?`✓ All ${v.entries} entries are in place and unchanged.`:`✕ Problem found: ${v.broken_at?'the chain breaks at entry '+v.broken_at:`${v.modified.length} changed, ${v.missing_count} missing`}`}
+  catch(e){$('chain').textContent=e.message}$('verify').disabled=false};
+(async()=>{try{const rows=await load('interactions');$('state').textContent='';
+  $('recent').replaceChildren(rows.length?table(['When','Agent','Merchant','Ended as',''],rows.map(r=>{const b=el('button','Open');b.setAttribute('aria-label','Open '+r.trace_id);b.onclick=()=>open(r.trace_id);return[when(r.created_at),`${r.agent} ${r.version}`,r.subtenant_id,r.outcome||r.status,b]})):el('p','No conversations yet.','soft'));
+  const id=new URLSearchParams(location.search).get('trace');if(id)open(id)}catch(e){$('state').textContent=e.message}})();
+</script>
+</body>
+</html>

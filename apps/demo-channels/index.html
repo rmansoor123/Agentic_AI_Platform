@@ -25,6 +25,8 @@ button:disabled{opacity:.5;cursor:default}
 .confirm{border:1px solid var(--accent);border-radius:12px;padding:14px;display:grid;gap:10px}
 .confirm h2{font-size:16px;margin:0}.confirm p{margin:0}.row{display:flex;gap:8px;flex-wrap:wrap}
 .error{color:var(--warn)}
+.help{border:1px solid var(--line);border-radius:12px;padding:14px}.help h2{font-size:16px;margin:0 0 4px}.help h3{font-size:15px;margin:10px 0 0}.help p{margin:0}
+.call{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:8px 16px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none}
 form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}form input{flex:1;min-width:0}
 </style>
 </head>
@@ -40,28 +42,40 @@ form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}for
 </main>
 <script>
 const $=id=>document.getElementById(id), log=$('log');
-let token,session,last='0',reader,bubble,note;
+let token,session,last='0',reader,bubble,note,help,asked='',quiet;
 const add=(cls,text='')=>{const d=document.createElement('div');d.className=cls;d.textContent=text;log.append(d);log.scrollTop=log.scrollHeight;return d};
 const busy=b=>{$('send').disabled=b;if(!b)$('text').focus()};
 async function api(path,body){
   const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:JSON.stringify(body)});
   const j=await r.json(); if(!r.ok) throw Object.assign(new Error(j.detail||'Request failed'),{code:j.code}); return j}
-function fail(){add('note error','Support is unavailable right now. Please try again, or call the number on your statement.');busy(false)}
+// Loaded at the start and kept, so it is there when nothing else is.
+fetch('/v1/help').then(r=>r.json()).then(h=>{help=h;localStorage.setItem('help',JSON.stringify(h))}).catch(()=>{help=JSON.parse(localStorage.getItem('help'))});
+function fail(){
+  clearTimeout(quiet);note?.remove();note=null;busy(false);
+  if(!help)return add('note error','Support is not available right now. Please call the number on your statement.');
+  add('note error',help.message);
+  const said=asked.toLowerCase(), found=help.articles.find(a=>a.words.some(w=>said.includes(w)));
+  const c=add('help');c.setAttribute('role','group');c.setAttribute('aria-label','Help without the assistant');const el=(t,x)=>{const e=document.createElement(t);e.textContent=x;c.append(e);return e};
+  if(found){el('h2',found.title);found.sections.forEach(s=>{el('h3',s.title);el('p',s.text)})}
+  const a=el('a',`${help.contact.label}: ${help.contact.phone}`);a.className='call';a.href='tel:'+help.contact.phone.replace(/[^+\d]/g,'');
+  el('p',help.contact.hours).className='note';log.scrollTop=log.scrollHeight}
+// A run that dies says nothing. Its answer still appears here if it recovers.
+const wait=()=>{clearTimeout(quiet);quiet=setTimeout(fail,40000)};
 async function start(){
-  reader?.abort();token=session=null;last='0';log.textContent='';document.body.className=$('surface').value==='web_chat'?'web':'device';
+  clearTimeout(quiet);reader?.abort();token=session=null;last='0';log.textContent='';document.body.className=$('surface').value==='web_chat'?'web':'device';
   add('note','Ask about a card reader or a deposit.');
   try{token=(await api('/v1/dev/token',{org_id:'org_demo',user_id:$('who').value,subtenant_id:'mer_maria_bakery'})).access_token;busy(false)}catch{fail()}}
 const on={
-  progress:d=>{note??=add('note');note.textContent=d.message},
+  progress:d=>{wait();note??=add('note');note.textContent=d.message},
   token:d=>{note?.remove();note=null;bubble??=add('msg agent');bubble.textContent+=d.text;log.scrollTop=log.scrollHeight},
-  confirmation_request:d=>{note?.remove();note=null;const c=add('confirm');c.setAttribute('role','group');
+  confirmation_request:d=>{clearTimeout(quiet);note?.remove();note=null;const c=add('confirm');c.setAttribute('role','group');
     const h=document.createElement('h2');h.textContent=d.title;const p=document.createElement('p');p.textContent=d.body;const row=document.createElement('div');row.className='row';
     d.options.forEach((o,i)=>{const b=document.createElement('button');b.type='button';b.textContent=o.label;if(!i)b.className='primary';
-      b.onclick=async()=>{row.remove();p.textContent='You chose: '+o.label;try{await api('/v1/confirmations/'+d.request_id,{option:o.id,session_id:session})}catch{fail()}};row.append(b)});
+      b.onclick=async()=>{row.remove();p.textContent='You chose: '+o.label;try{await api('/v1/confirmations/'+d.request_id,{option:o.id,session_id:session});wait()}catch{fail()}};row.append(b)});
     c.append(h,p,row);log.scrollTop=log.scrollHeight;row.firstChild.focus()},
   card:d=>add('note',d.body?d.title+': '+d.body:'Sources: '+d.citations.map(c=>`${c.title} (updated ${c.last_updated})`).join('; ')),
   handoff:()=>add('note','A person on our team has been given the details.'),
-  done:d=>{const row=add('row');bubble=note=null;
+  done:d=>{clearTimeout(quiet);const row=add('row');bubble=note=null;
     ['Helpful','Not helpful'].forEach((t,i)=>{const b=document.createElement('button');b.type='button';b.textContent=t;
       b.onclick=async()=>{try{await api('/v1/feedback',{trace_id:d.trace_id,type:'thumbs',value:i?'down':'up'});row.textContent='Thanks for the feedback.'}catch{row.textContent='Feedback was not saved.'}};row.append(b)});
     log.scrollTop=log.scrollHeight;busy(false)}};
@@ -74,8 +88,8 @@ async function listen(){
       while((i=buf.indexOf('\n\n'))>=0){const f={};buf.slice(0,i).split('\n').forEach(l=>{const k=l.indexOf(': ');if(k>0)f[l.slice(0,k)]=l.slice(k+2)});buf=buf.slice(i+2);
         if(f.event){last=f.id;on[f.event]?.(JSON.parse(f.data))}}}
   }catch{if(mine.signal.aborted)return;await new Promise(r=>setTimeout(r,1500))}}}
-$('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||$('send').disabled)return;$('text').value='';add('msg user',text);busy(true);
-  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch(e){if(e.code==='POLICY_DENIED'){add('note',e.message);busy(false)}else fail()}};
+$('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||$('send').disabled)return;$('text').value='';asked=text;add('msg user',text);busy(true);wait();
+  try{const r=await api('/v1/messages',{text,channel:$('surface').value,session_id:session});if(!session){session=r.session_id;listen()}}catch(e){if(e.code==='POLICY_DENIED'){clearTimeout(quiet);add('note',e.message);busy(false)}else fail()}};
 $('who').onchange=$('surface').onchange=start;start();
 </script>
 </body>
