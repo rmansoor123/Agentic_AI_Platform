@@ -25,6 +25,7 @@ from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB, UniqueViolation, settings_of
+from common.timing import waiting, watch
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
@@ -57,10 +58,11 @@ async def seat(provider: str, dry_run: bool) -> AsyncIterator[None]:
     held: list[asyncio.Semaphore] = []
     try:
         try:
-            async with asyncio.timeout(WAIT_S):
-                for s in line:
-                    await s.acquire()
-                    held.append(s)
+            with waiting("queue"):
+                async with asyncio.timeout(WAIT_S):
+                    for s in line:
+                        await s.acquire()
+                        held.append(s)
         except TimeoutError as exc:
             raise PlatformError("UPSTREAM_ERROR", "the local model is busy") from exc
         yield
@@ -155,20 +157,21 @@ async def screen(
     checkpoint: str, text: str, claims: Claims, token: str, trace_id: str | None, profile: str | None = None
 ) -> str:
     """Fails closed: if guardrail-service is down, nothing is sent to or returned from a provider."""
-    r = await services.call(
-        "POST",
-        "GUARDRAIL",
-        "/v1/check",
-        token,
-        {
-            "checkpoint": checkpoint,
-            "agent_version_id": claims.actor,
-            "trace_id": trace_id,
-            "org_id": claims.org_id,
-            "content": {"text": text},
-            "context": {"profile": profile},
-        },
-    )
+    with waiting("guardrail"):
+        r = await services.call(
+            "POST",
+            "GUARDRAIL",
+            "/v1/check",
+            token,
+            {
+                "checkpoint": checkpoint,
+                "agent_version_id": claims.actor,
+                "trace_id": trace_id,
+                "org_id": claims.org_id,
+                "content": {"text": text},
+                "context": {"profile": profile},
+            },
+        )
     if r["action"] in ("block", "escalate"):
         raise PlatformError("POLICY_DENIED", "content blocked by guardrails")
     return str(r["content"]["text"])
@@ -264,7 +267,8 @@ async def complete(
             return kept, kept["choices"][0]["message"]
         try:
             async with seat(model["provider"], claims.dry_run):
-                r = await llm.post("/v1/chat/completions", json=body)
+                with waiting("provider"):
+                    r = await llm.post("/v1/chat/completions", json=body)
         except httpx.HTTPError as exc:
             raise PlatformError("UPSTREAM_ERROR", "model provider unreachable") from exc
         if r.status_code != 200:
@@ -356,6 +360,11 @@ async def vector_of(text: str, claims: Claims, version: dict[str, Any], hints: H
 async def chat(
     body: ChatRequest, claims: Annotated[Claims, Depends(agent)], authorization: Annotated[str, Header()]
 ) -> dict[str, Any]:
+    with watch("model_call"):
+        return await answer(body, claims, authorization)
+
+
+async def answer(body: ChatRequest, claims: Claims, authorization: str) -> dict[str, Any]:
     token, hints = authorization.split(" ", 1)[1], body.metadata
     version = await services.call("GET", "REGISTRY", f"/v1/versions/{claims.actor}", token)
     definition = version["definition"]

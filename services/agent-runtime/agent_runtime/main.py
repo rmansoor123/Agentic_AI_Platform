@@ -14,7 +14,7 @@ from common.auth import Claims, require_claims, verify
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
-from common.events import Publisher
+from common.events import Outbox
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB, owned_session
@@ -39,7 +39,7 @@ db: TenantDB
 services: Services
 redis: Redis
 saver: AsyncPostgresSaver
-events: Publisher
+events: Outbox
 temporal: Client
 tasks: set[asyncio.Task[None]] = set()
 LEASE_S, MAX_RECOVERIES, HISTORY_MESSAGES = 15, 3, 60
@@ -65,9 +65,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await pool.open()
     serde = EncryptedSerializer.from_pycryptodome_aes(key=bytes.fromhex(env("CHECKPOINT_KEY")))
     saver = AsyncPostgresSaver(pool, serde=serde)  # type: ignore[arg-type]
-    temporal = await Client.connect(env("TEMPORAL_ADDRESS"))
-    events = Publisher()
-    await events.start()
+    temporal = await Client.connect(env("TEMPORAL_ADDRESS"), lazy=True)  # may be away while we start
+    events = Outbox(db)
     sweeper = asyncio.create_task(sweep())
     yield
     sweeper.cancel()
@@ -229,25 +228,23 @@ async def execute(
                 envelope.trace_id,
                 sealed,
             )
-        later = run["outcome"] is not None  # the user already got an answer to this run
+            later = run["outcome"] is not None  # the user already got an answer to this run
+            event = {
+                "org_id": claims.org_id,
+                "run_id": run["run_id"],
+                "trace_id": envelope.trace_id,
+                "outcome": outcome,
+                "phase": "later" if later else "answer",
+                "dry_run": claims.dry_run,
+            }
+            await events.add(conn, "interactions.completed", event)
+        events.send_soon()
         if later:
             await emit(
                 "card", {"card_type": "info", "title": "Text message sent", "body": answer, "citations": []}
             )
         else:
             await stream_answer(outcome, answer, error)
-        event = {
-            "org_id": claims.org_id,
-            "run_id": run["run_id"],
-            "trace_id": envelope.trace_id,
-            "outcome": outcome,
-            "phase": "later" if later else "answer",
-            "dry_run": claims.dry_run,
-        }
-        try:
-            await events.publish("interactions.completed", event)
-        except Exception:  # the user has their answer; only learning from this run is lost
-            log.exception("could not publish the end of %s", run["run_id"])
 
     ctx = AgentContext(
         claims=claims,

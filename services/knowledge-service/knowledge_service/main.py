@@ -335,9 +335,7 @@ async def search(
                 ]
             if rows:
                 texts = [f"{r['context_header']}\n{r['text']}" for r in rows]
-                for r, score in zip(
-                    rows, await asyncio.to_thread(reranker.scores, query, texts), strict=True
-                ):
+                for r, score in zip(rows, await reranker.scores(query, texts), strict=True):
                     r["score"] = float(score)
             # An exact error-code match outranks anything that merely reads similarly.
             rows.sort(key=lambda r: (r["exact_code"], r["score"]), reverse=True)
@@ -381,4 +379,4 @@ class Rerank(BaseModel):
 
 @app.post("/v1/rerank")
 async def rerank(body: Rerank, _: Caller) -> dict[str, list[float]]:
-    return {"scores": await asyncio.to_thread(reranker.scores, body.query, body.texts) if body.texts else []}
+    return {"scores": await reranker.scores(body.query, body.texts) if body.texts else []}

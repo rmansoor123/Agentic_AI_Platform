@@ -1,0 +1,2 @@
+- {name: insurance-claims.find_claims, risk_tier: T1, description: Every claim of this policyholder with its number and status, properties: {}, output_fields: [claims]}
+- {name: insurance-claims.get_claim, risk_tier: T1, description: "One claim: status, missing documents, the adjuster's visit and the next step", properties: {claim_id: {type: string, pattern: "^CLM-[0-9]{4}$"}}, output_fields: [claim_id, kind, status, reported_on, missing_documents, adjuster_visit, next_step]}

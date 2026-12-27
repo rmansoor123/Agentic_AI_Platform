@@ -1,6 +1,7 @@
 """From an idea to an agent in service without writing code, handing over to people and to other agents (M6, M7)."""
 
 import asyncio
+import importlib.util
 import json
 import subprocess
 import sys
@@ -185,13 +186,23 @@ async def test_support_cannot_open_a_conversation_that_was_never_handed_over():
 
 
 @pytest.mark.req("DEV-F08")
+@pytest.mark.req("OPS-F01")
 async def test_an_idea_that_exists_already_is_noticed():
     body = {
         "title": "Reader helper", "people_per_week": 900, "minutes_each": 12, "data_ready": 5,
         "problem": "Merchants call because their card readers disconnect and they ask where their deposit is. We want a bot that resolves device and deposit issues.",
     }  # fmt: skip
     out = (await post(PROVISIONING, "/v1/intakes", await admin(), **body)).json()
-    assert "merchant-support" in [s["name"] for s in out["similar_to"]], out
+    # Other tests leave copies of this agent behind, and one of those is as good an answer.
+    agents = {a["name"]: a["version_id"] for a in await get(REGISTRY, "/v1/agents", await admin())}
+
+    async def goal(name):
+        return (await get(REGISTRY, f"/v1/versions/{agents[name]}", await admin()))["definition"]["purpose"][
+            "goal"
+        ]
+
+    found = [await goal(s["name"]) for s in out["similar_to"] if s["name"] in agents]
+    assert await goal("merchant-support") in found, out
     other = body | {
         "title": "Lunch menu",
         "problem": "The office kitchen wants a weekly lunch plan with vegetarian dishes for everybody.",
@@ -313,3 +324,22 @@ def test_the_yaml_a_template_returns_is_the_definition():
     )  # fmt: skip
     d = build("support", answers)["definition"]
     assert yaml.safe_load(yaml.safe_dump(d, sort_keys=False)) == d
+
+
+@pytest.mark.req("DEV-F12")
+async def test_an_agent_from_the_builder_becomes_files_and_code_and_still_runs(tmp_path):
+    name = f"exported-{uuid4().hex[:6]}"
+    built = await made("support", name, tools=[], collections=["help-center"])
+    await in_service(built["definition"], built["prompts"], built["dataset"])
+    assert "graph.py" in cli("export", name, "--into", tmp_path)
+    folder = tmp_path / name
+    assert yaml.safe_load((folder / "agent.yaml").read_text()) == built["definition"]
+    assert (folder / "prompts" / "system.md").read_text() == built["prompts"][0]["template"]
+    assert (folder / "evals" / "golden.jsonl").exists()
+    spec = importlib.util.spec_from_file_location("exported", folder / "graph.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert {"step", "confirm", "finish"} <= set(module.build().graph.nodes)
+    out = cli("run", folder, "What does error E-204 on a card reader mean?")
+    assert "E-204" in out and "[resolved]" in out, out
+    cli("export", name, "--into", tmp_path, code=1)

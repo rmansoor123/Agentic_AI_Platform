@@ -15,6 +15,7 @@ from common.auth import Claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
+from common.timing import waiting, watch
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph
 from mcp import Client
@@ -130,7 +131,8 @@ class AgentContext:
         """A short outage of a platform service is retried; anything else ends the run and goes to a person."""
         for attempt in range(TOOL_RETRIES + 1):
             try:
-                out: dict[str, Any] = await self._services.call("POST", service, path, self.token, body)
+                with waiting("model" if service == "MODEL" else "service"):
+                    out: dict[str, Any] = await self._services.call("POST", service, path, self.token, body)
                 return out
             except PlatformError as exc:
                 if exc.code == "BUDGET_EXCEEDED":
@@ -165,7 +167,8 @@ class AgentContext:
         out: dict[str, Any] = {"outcome": "unavailable"}
         for attempt in range(TOOL_RETRIES + 1):
             try:
-                out = await self._call_gateway(name, args, meta)
+                with waiting("tool"):
+                    out = await self._call_gateway(name, args, meta)
             except Exception:  # transport errors arrive wrapped in exception groups
                 out = {"outcome": "unavailable"}
             if out["outcome"] not in RETRYABLE:
@@ -242,21 +245,17 @@ class AgentContext:
             context["sources"] = [
                 json.dumps(s) for s in [*sources, self.envelope.content.text, *self.recalled]
             ]
+        body = {
+            "checkpoint": "output",
+            "agent_version_id": self.claims.actor,
+            "trace_id": self.envelope.trace_id,
+            "org_id": self.claims.org_id,
+            "content": {"text": text},
+            "context": context,
+        }
         try:
-            r = await self._services.call(
-                "POST",
-                "GUARDRAIL",
-                "/v1/check",
-                self.token,
-                {
-                    "checkpoint": "output",
-                    "agent_version_id": self.claims.actor,
-                    "trace_id": self.envelope.trace_id,
-                    "org_id": self.claims.org_id,
-                    "content": {"text": text},
-                    "context": context,
-                },
-            )
+            with waiting("service"):
+                r = await self._services.call("POST", "GUARDRAIL", "/v1/check", self.token, body)
         except PlatformError as exc:
             raise StopRun("guardrail_unavailable") from exc
         if r["action"] in ("block", "escalate"):
@@ -284,7 +283,7 @@ class AgentGraph:
         async def run(state: Any, config: RunnableConfig) -> dict[str, Any]:
             ctx: AgentContext = config["configurable"]["ctx"]
             ctx.enter_step()
-            with span("step", name, **{"run_id": ctx.run_id}):
+            with span("step", name, **{"run_id": ctx.run_id}), watch("step", name=name):
                 return await fn(state, ctx)
 
         self.graph.add_node(name, run, defer=join)

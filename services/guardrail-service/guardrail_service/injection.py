@@ -6,6 +6,8 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer, Truncation
 
+ort.disable_telemetry_events()  # nothing about this platform goes to the makers of the library
+
 MAX_TOKENS = 512
 
 

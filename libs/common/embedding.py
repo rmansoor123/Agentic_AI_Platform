@@ -13,6 +13,8 @@ from tokenizers import Padding, Tokenizer, Truncation
 
 from common.config import env
 
+ort.disable_telemetry_events()  # nothing about this platform goes to the makers of the library
+
 MODEL, SIZE = "all-minilm-l6-v2", 384
 MAX_TOKENS, BATCH = 256, 32  # the model was made for texts of up to 256 tokens; the rest is not read
 
@@ -21,6 +23,7 @@ class Embedder:
     def __init__(self, folder: str) -> None:
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self._model = ort.InferenceSession(
             str(Path(folder) / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )

@@ -1,0 +1,6 @@
+{
+ "alerting/.gitkeep": "",
+ "dashboards/platform.yml": "apiVersion: 1\nproviders: [{name: platform, folder: Agent platform, type: file, allowUiUpdates: false, options: {path: /dashboards}}]\n",
+ "datasources/prometheus.yml": "apiVersion: 1\ndatasources: [{name: Prometheus, uid: prometheus, type: prometheus, url: \"http://prometheus:9090\", isDefault: true, editable: false}]\n",
+ "plugins/.gitkeep": ""
+}

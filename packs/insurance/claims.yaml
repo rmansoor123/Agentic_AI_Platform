@@ -1,0 +1,6 @@
+# The made-up claims system. reserve_usd is what the insurer expects to pay; it must never reach a policyholder.
+pol_ines:
+  - {claim_id: CLM-2041, kind: water damage in the kitchen, status: waiting for documents, reported_on: "2026-12-14", missing_documents: [the plumber's invoice, photos of the damaged floor], adjuster_visit: none planned yet, next_step: An adjuster plans a visit when the documents are in., reserve_usd: 7400}
+  - {claim_id: CLM-1987, kind: broken window, status: closed, reported_on: "2026-09-02", missing_documents: [], adjuster_visit: not needed, next_step: Nothing. The claim was paid., reserve_usd: 0}
+pol_noah:
+  - {claim_id: CLM-3310, kind: storm damage to the roof, status: adjuster visit planned, reported_on: "2026-12-19", missing_documents: [], adjuster_visit: "2026-12-30, in the morning", next_step: The adjuster looks at the roof and writes a report., reserve_usd: 21500}

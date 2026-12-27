@@ -88,6 +88,7 @@ async def ask(org, user, subtenant, text, seconds=100):
 @pytest.mark.req("XC-TEN-03")
 async def test_the_pack_works_in_another_organization(beta, owner):  # noqa: F811
     assert beta["status"] == "installed" and {a["status"] for a in beta["agents"].values()} == {"done"}
+    assert beta["held_documents"] == [], "a document of our own pack looks like an attack"
     mine, theirs = await agents_of(BETA), await agents_of(DEMO)
     assert set(beta["agents"]) <= set(mine)
     assert not {a["version_id"] for a in mine.values()} & {a["version_id"] for a in theirs.values()}

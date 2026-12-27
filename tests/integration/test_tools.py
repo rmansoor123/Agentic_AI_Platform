@@ -271,7 +271,7 @@ async def test_seed_is_idempotent(owner):
     # make integration seeds twice before the tests run.
     assert (
         await owner.fetchval(
-            "SELECT count(*) FROM agent_versions JOIN agents USING (org_id, agent_id) WHERE stage='live' AND name LIKE 'merchant-support%'"
+            "SELECT count(*) FROM agent_versions JOIN agents USING (org_id, agent_id) WHERE org_id='org_demo' AND stage='live' AND name LIKE 'merchant-support%'"
         )
         == 3
     )

@@ -31,6 +31,7 @@ DATABASE_LOGINS = (
     "SANDBOX",
     "FINOPS",
     "PROVISIONING",
+    "SCALER",
 )
 lines = {
     "LANGFUSE_PUBLIC_KEY": public,
@@ -53,6 +54,7 @@ lines = {
     "POSTGRES_PASSWORD": secrets.token_hex(24),
     **{f"DB_PW_{n}": secrets.token_hex(24) for n in DATABASE_LOGINS},
     "TENANT_KEK": secrets.token_hex(32),
+    "BACKUP_KEY": secrets.token_hex(32),
     "MINIO_KMS_KEY": b64(secrets.token_bytes(32)),
     "JWT_PRIVATE_KEY": b64(key.private_bytes_raw()),
     "JWT_PUBLIC_KEY": b64(key.public_key().public_bytes_raw()),
@@ -60,7 +62,7 @@ lines = {
     "CHECKPOINT_KEY": secrets.token_hex(32),
     **{
         f"SVC_KEY_{n}": secrets.token_hex(32)
-        for n in ("CHANNEL", "MEMORY", "MCP", "RUNTIME", "WORKER", "EVAL")
+        for n in ("CHANNEL", "MEMORY", "MCP", "RUNTIME", "WORKER", "EVAL", "PROVISIONING", "OPERATOR")
     },
     "AUTH_DEV_MODE": "true",
     "OPENAI_API_KEY": "",

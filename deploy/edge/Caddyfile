@@ -1,0 +1,35 @@
+# TLS for everything a person or a device reaches. Certificates come from Caddy's own authority on this machine; for a real
+# host name, replace "tls internal" with the name and Caddy gets a public certificate by itself.
+{
+	auto_https disable_redirects
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+(secure) {
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+https://localhost:8443, https://127.0.0.1:8443 {
+	import secure
+	reverse_proxy channel-gateway:8000 {
+		flush_interval -1
+	}
+}
+https://localhost:8444, https://127.0.0.1:8444 {
+	import secure
+	reverse_proxy langfuse-web:3000
+}
+https://localhost:8445, https://127.0.0.1:8445 {
+	import secure
+	reverse_proxy grafana:3000
+}

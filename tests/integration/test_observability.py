@@ -9,7 +9,6 @@ import asyncpg
 import httpx
 import pytest
 import yaml
-from finops_service.incidents import close_forgotten
 
 from tests.integration.test_bakery import talk
 from tests.integration.test_isolation import get
@@ -163,6 +162,9 @@ async def test_a_restart_does_not_open_the_same_incident_twice(owner):  # noqa: 
     assert await mine() == [False]
     await report("firing", "2026-12-26T12:00:00Z")  # a new occurrence
     assert sorted(await mine()) == [False, True]
+
+    # Imported here: demo and chaos scripts use helpers of this file without the services on their path.
+    from finops_service.incidents import close_forgotten
 
     db = await asyncpg.connect(f"postgresql://svc_finops:{os.environ['DB_PW_FINOPS']}@{PG}")
     try:

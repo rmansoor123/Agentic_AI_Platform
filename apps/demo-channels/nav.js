@@ -1,5 +1,6 @@
 // Every page of the portal, by group. The home page shows all of them; the links at the top show the group of this page.
 const groups={
+ 'Start here':[['start.html','Quickstarts','Build an agent, publish a tool or review an agent'],['map.html','How it fits together','The whole platform: flow, layers, components and tools']],
  'Build':[['ideas.html','Ideas','Propose an agent, see its score and whether one like it exists'],['builder.html','Builder','Make an agent from a template, without code'],['playground.html','Playground','Try one version, or two side by side, on made-up systems'],['catalog.html','Catalog','Agents, tools, collections, prompts and templates']],
  'Release':[['approve.html','Agent approvals','New versions that wait for a security, privacy or risk reviewer'],['agent.html','Agent versions','Scorecards and what is in service']],
  'Run':[['portfolio.html','Portfolio','Cost, use and value of every agent'],['quality.html','Quality','Experiments, failures and lessons'],['audit.html','Audit','Every conversation with its evidence'],['switch.html','Off switch','Stop an agent, a tool or everything'],['packs.html','Packs','Industry packs, the region and the rules of your organization']],

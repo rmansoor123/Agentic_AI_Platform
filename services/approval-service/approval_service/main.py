@@ -9,7 +9,7 @@ from common.auth import Claims, require_claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
-from common.events import Publisher
+from common.events import Outbox
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
@@ -18,14 +18,14 @@ from pydantic import BaseModel, Field
 
 db: TenantDB
 services: Services
-events: Publisher
+events: Outbox
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, services, events
-    db, services, events = await TenantDB.connect(env("DATABASE_URL")), Services(), Publisher()
-    await events.start()
+    db, services = await TenantDB.connect(env("DATABASE_URL")), Services()
+    events = Outbox(db)
     yield
     await events.stop()
     await services.close()
@@ -208,15 +208,11 @@ async def decide(request_id: str, body: DecideRequest, claims: Caller) -> dict[s
                 request_id,
             )
         row = await conn.fetchrow(f"SELECT {FIELDS} FROM approval_requests WHERE request_id=$1", request_id)  # noqa: S608
-    if r["type"] == "approve":
-        event = {
-            "org_id": claims.org_id, "request_id": request_id, "queue": r["queue"], "action": r["tool"],
-            "key": r["subject_key"], "decision": body.decision,
-        }  # fmt: skip
-        try:
-            await events.publish("approvals.decided", event)
-        except Exception as exc:
-            raise PlatformError(
-                "UNAVAILABLE", "the decision is saved but not yet sent; please press it again"
-            ) from exc
+        if r["type"] == "approve":  # saved together with the decision, so the waiting run always hears of it
+            event = {
+                "org_id": claims.org_id, "request_id": request_id, "queue": r["queue"], "action": r["tool"],
+                "key": r["subject_key"], "decision": body.decision,
+            }  # fmt: skip
+            await events.add(conn, "approvals.decided", event)
+    events.send_soon()
     return dict(row)

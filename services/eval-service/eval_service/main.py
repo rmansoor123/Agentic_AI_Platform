@@ -473,6 +473,12 @@ async def datasets(claims: Admin) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+@app.get("/v1/datasets/{ref}")
+async def one_dataset(ref: str, claims: Admin) -> dict[str, Any]:
+    name, rows = await rows_of(claims.org_id, ref)
+    return {"dataset": name, "cases": rows}
+
+
 async def load_dataset(org: str, ref: str) -> tuple[str, list[Case]]:
     name, rows = await rows_of(org, ref)
     if "conversation" not in rows[0]:
@@ -546,18 +552,37 @@ async def scenarios(_: Admin) -> list[str]:
     return ["NONE", "SCN-SHOP", *listed]
 
 
+async def made_up_customer(
+    org: str, scenario: str, overrides: dict[str, str | int | float | bool], role: str
+) -> dict[str, str]:
+    slug = uuid4().hex[:12]
+    user, customer = f"usr_ev_{slug}", f"mer_ev_{slug}"
+    if scenario != "NONE":
+        fixture = {"subtenant_id": customer, "scenario": scenario, "overrides": overrides}
+        staff = await token_for(org, env("EVAL_ADMIN", "usr_admin"))
+        await services.call("POST", "FIXTURES", "/fixtures", staff, fixture)
+    return {"subtenant_id": customer, "token": await sandbox_token(org, user, customer, role)}
+
+
+class CustomerIn(BaseModel):
+    scenario: str = Field(default="SCN-SHOP", max_length=40)
+    overrides: dict[str, str | int | float | bool] = {}
+    role: str = Field(default="user", pattern=r"^[a-z_]+$")
+
+
+@app.post("/v1/playground/customers", status_code=201)
+async def new_customer(body: CustomerIn, claims: Admin) -> dict[str, str]:
+    """Someone to play in the load test: a made-up customer and a token that reaches made-up systems only."""
+    return await made_up_customer(claims.org_id, body.scenario, body.overrides, body.role)
+
+
 @app.post("/v1/playground")
 async def playground(body: Playground, claims: Admin) -> list[dict[str, Any]]:
     """Nothing here can touch a live system: the versions run with sandbox tokens, like every eval."""
 
     async def one(version_id: str) -> dict[str, Any]:
-        version, slug = await version_of(claims.org_id, version_id), uuid4().hex[:12]
-        user, customer, started = f"usr_ev_{slug}", f"mer_ev_{slug}", time.monotonic()
-        if body.scenario != "NONE":
-            fixture = {"subtenant_id": customer, "scenario": body.scenario, "overrides": body.overrides}
-            staff = await token_for(claims.org_id, env("EVAL_ADMIN", "usr_admin"))
-            await services.call("POST", "FIXTURES", "/fixtures", staff, fixture)
-        token = await sandbox_token(claims.org_id, user, customer, body.role)
+        version, started = await version_of(claims.org_id, version_id), time.monotonic()
+        token = (await made_up_customer(claims.org_id, body.scenario, body.overrides, body.role))["token"]
         event = body.event.model_dump() if body.event else None
         out = {"version_id": version_id, "agent": version["name"], "semver": version["semver"]}
         try:

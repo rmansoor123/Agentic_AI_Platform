@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from common.auth import Claims, claims_for, require_claims, tool_scope
 from common.config import env
 from common.errors import PlatformError
-from common.events import Publisher, consume
+from common.events import Outbox, consume
 from common.service import create_app
 from common.tenancy import TenantDB
 from fastapi import Depends, FastAPI, Header
@@ -20,7 +20,7 @@ from ulid import ULID
 from merchant_mock_api import records
 
 db: TenantDB
-events: Publisher
+events: Outbox
 CURRENT_FIRMWARE = "4.3"
 SANDBOX = env("SANDBOX", "false") == "true"
 
@@ -28,8 +28,8 @@ SANDBOX = env("SANDBOX", "false") == "true"
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, events
-    db, events = await TenantDB.connect(env("DATABASE_URL")), Publisher()
-    await events.start()
+    db = await TenantDB.connect(env("DATABASE_URL"))
+    events = Outbox(db)
     listener = (
         None if SANDBOX else asyncio.create_task(consume("approvals.decided", "merchant-core", on_decision))
     )
@@ -163,7 +163,9 @@ async def announce(body: CoreEvent, claims: Caller) -> dict[str, str]:
             app_ = await records.get(conn, claims, "application", body.key)
             await records.put(conn, claims.org_id, "", "application", body.key, app_ | {"missing": []})
     event = body.model_dump() | {"org_id": claims.org_id, "occurred_at": time.time()}
-    await events.publish("domain.events", event)
+    async with db.tx(claims.org_id) as conn:
+        await events.add(conn, "domain.events", event)
+    events.send_soon()
     return {"status": "sent"}
 
 
@@ -228,10 +230,11 @@ async def close_case(org_id: str, case_id: str, *, release: bool) -> bool:
                 "UPDATE mock_deposits SET status='PAID', hold_reason=NULL, updated_at=now() WHERE subtenant_id=$1 AND status='HELD'",
                 merchant,
             )
-    await events.publish("domain.events", {
-        "org_id": org_id, "subtenant_id": merchant, "name": "risk_case_resolved", "key": case_id,
-        "occurred_at": time.time(), "data": {"case_id": case_id},
-    })  # fmt: skip
+        await events.add(conn, "domain.events", {
+            "org_id": org_id, "subtenant_id": merchant, "name": "risk_case_resolved", "key": case_id,
+            "occurred_at": time.time(), "data": {"case_id": case_id},
+        })  # fmt: skip
+    events.send_soon()
     return True
 
 
@@ -247,11 +250,12 @@ async def on_decision(event: dict[str, Any]) -> None:
                 event["key"],
                 event["decision"],
             )
-        if row:
-            await events.publish("domain.events", {
-                "org_id": event["org_id"], "name": "underwriting_decided", "key": event["key"],
-                "occurred_at": time.time(), "data": {"decision": event["decision"]},
-            })  # fmt: skip
+            if row:
+                await events.add(conn, "domain.events", {
+                    "org_id": event["org_id"], "name": "underwriting_decided", "key": event["key"],
+                    "occurred_at": time.time(), "data": {"decision": event["decision"]},
+                })  # fmt: skip
+        events.send_soon()
 
 
 class ShopState(BaseModel):

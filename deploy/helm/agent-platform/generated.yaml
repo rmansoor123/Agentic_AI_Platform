@@ -1,0 +1,1398 @@
+# Made by scripts/chart.py from docker-compose.yml. Change that file, then run: make chart
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    args:
+    - postgres
+    - -c
+    - max_connections=250
+    env:
+      POSTGRES_USER: platform_owner
+      POSTGRES_DB: platform
+    secrets:
+    - LANGFUSE_DB_PASSWORD
+    - POSTGRES_PASSWORD
+    ports:
+    - 5432
+    probe:
+      exec:
+      - sh
+      - -c
+      - pg_isready -h 127.0.0.1 -U platform_owner -d platform
+    memory: 1Gi
+    volumes:
+    - kind: disk
+      name: pgdata
+      path: /var/lib/postgresql/data
+      readOnly: false
+    - kind: config
+      name: postgres-0
+      path: /docker-entrypoint-initdb.d/init.sh
+      file: init.sh
+    networks:
+    - default
+    - tools
+    wave: 0
+    opaquePorts: '5432'
+    dropCapabilities: false
+  redis:
+    image: redis:7-alpine
+    args:
+    - redis-server
+    - --appendonly
+    - 'yes'
+    ports:
+    - 6379
+    probe:
+      exec:
+      - redis-cli
+      - ping
+    memory: 128Mi
+    volumes:
+    - kind: disk
+      name: redisdata
+      path: /data
+      readOnly: false
+    networks:
+    - default
+    wave: 0
+    opaquePorts: '6379'
+    dropCapabilities: false
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    args:
+    - --config=/etc/otel.yaml
+    secrets:
+    - LANGFUSE_AUTH
+    ports:
+    - 4318
+    - 4317
+    - 8889
+    - 13133
+    probe:
+      http:
+        path: /
+        port: 13133
+    memory: 256Mi
+    volumes:
+    - kind: config
+      name: otel-collector-0
+      path: /etc/otel.yaml
+      file: collector.yaml
+    networks:
+    - default
+    - tools
+    wave: 0
+    dropCapabilities: false
+  identity-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - identity_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      DATABASE_URL: postgresql://svc_identity:$(DB_PW_IDENTITY)@postgres:5432/platform
+      AUTH_DEV_MODE: 'true'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    secrets:
+    - DB_PW_IDENTITY
+    - JWT_PRIVATE_KEY
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_CHANNEL
+    - SVC_KEY_EVAL
+    - SVC_KEY_MCP
+    - SVC_KEY_MEMORY
+    - SVC_KEY_OPERATOR
+    - SVC_KEY_PROVISIONING
+    - SVC_KEY_RUNTIME
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  opa:
+    image: openpolicyagent/opa:1.0.0-static
+    args:
+    - run
+    - --server
+    - --addr=0.0.0.0:8181
+    - --log-level=error
+    - /policies
+    - /pack-policies
+    ports:
+    - 8181
+    probe:
+      http:
+        path: /health
+        port: 8181
+    memory: 128Mi
+    volumes:
+    - kind: config
+      name: opa-0
+      path: /policies
+    - kind: config
+      name: opa-1
+      path: /pack-policies/merchant
+    networks:
+    - default
+    wave: 0
+    dropCapabilities: false
+  registry-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - registry_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      EVAL_KEY: $(SVC_KEY_EVAL)
+      IDENTITY_URL: http://identity-service:8000
+      KAFKA_BROKERS: redpanda:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_registry:$(DB_PW_REGISTRY)@postgres:5432/platform
+    secrets:
+    - DB_PW_REGISTRY
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_EVAL
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  policy-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - policy_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_policy:$(DB_PW_POLICY)@postgres:5432/platform
+      OPA_URL: http://opa:8181
+    secrets:
+    - DB_PW_POLICY
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  approval-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - approval_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      REGISTRY_URL: http://registry-service:8000
+      KAFKA_BROKERS: redpanda:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_approval:$(DB_PW_APPROVAL)@postgres:5432/platform
+    secrets:
+    - DB_PW_APPROVAL
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  audit-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - audit_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_audit:$(DB_PW_AUDIT)@postgres:5432/platform
+    secrets:
+    - DB_PW_AUDIT
+    - JWT_PUBLIC_KEY
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  finops-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - finops_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_finops:$(DB_PW_FINOPS)@postgres:5432/platform
+      ALERTMANAGER_URL: http://alertmanager:9093
+      LANGFUSE_URL: http://langfuse-web:3000
+      S3_ENDPOINT: minio:9000
+      S3_ACCESS_KEY: platform
+      S3_SECRET_KEY: $(MINIO_PASSWORD)
+      WORKER_KEY: $(SVC_KEY_WORKER)
+    secrets:
+    - ALERT_KEY
+    - DB_PW_FINOPS
+    - JWT_PUBLIC_KEY
+    - LANGFUSE_PUBLIC_KEY
+    - LANGFUSE_SECRET_KEY
+    - MINIO_PASSWORD
+    - SVC_KEY_WORKER
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  provisioning-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - provisioning_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      DATABASE_URL: postgresql://svc_provisioning:$(DB_PW_PROVISIONING)@postgres:5432/platform
+      SERVICE_KEY: $(SVC_KEY_PROVISIONING)
+      IDENTITY_URL: http://identity-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      REGISTRY_URL: http://registry-service:8000
+      POLICY_URL: http://policy-service:8000
+      CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+      MODEL_URL: http://model-gateway:8000
+      EVAL_URL: http://eval-service:8000
+    secrets:
+    - DB_PW_PROVISIONING
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_PROVISIONING
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 512Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    args:
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
+    - --storage.tsdb.retention.time=30d
+    ports:
+    - 9090
+    probe:
+      http:
+        path: /-/ready
+        port: 9090
+    memory: 256Mi
+    volumes:
+    - kind: config
+      name: prometheus-0
+      path: /etc/prometheus
+    - kind: disk
+      name: promdata
+      path: /prometheus
+      readOnly: false
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  alertmanager:
+    image: prom/alertmanager:v0.28.0
+    args:
+    - --config.file=/etc/alertmanager/alertmanager.yml
+    - --storage.path=/alertmanager
+    - --cluster.listen-address=
+    secrets:
+    - ALERT_KEY
+    ports:
+    - 9093
+    probe:
+      http:
+        path: /-/ready
+        port: 9093
+    memory: 128Mi
+    volumes:
+    - kind: config
+      name: alertmanager-0
+      path: /etc/alertmanager
+    - kind: secret
+      name: ALERT_KEY
+      path: /run/alert_key
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  grafana:
+    image: grafana/grafana:11.4.0
+    env:
+      GF_SECURITY_ADMIN_PASSWORD: $(GRAFANA_PASSWORD)
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      GF_SECURITY_DISABLE_GRAVATAR: 'true'
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+    secrets:
+    - GRAFANA_PASSWORD
+    ports:
+    - 3000
+    probe:
+      http:
+        path: /api/health
+        port: 3000
+    memory: 512Mi
+    volumes:
+    - kind: config
+      name: grafana-0
+      path: /etc/grafana/provisioning
+    - kind: config
+      name: grafana-1
+      path: /dashboards
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  guardrail-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - guardrail_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_guardrail:$(DB_PW_GUARDRAIL)@postgres:5432/platform
+    secrets:
+    - DB_PW_GUARDRAIL
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 1800Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:main-stable
+    args:
+    - --config
+    - /etc/litellm.yaml
+    - --port
+    - '4000'
+    secrets:
+    - LITELLM_MASTER_KEY
+    - OPENAI_API_KEY
+    ports:
+    - 4000
+    probe:
+      http:
+        path: /health/liveliness
+        port: 4000
+    memory: 1536Mi
+    volumes:
+    - kind: config
+      name: litellm-0
+      path: /etc/litellm.yaml
+      file: config.yaml
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: false
+  model-gateway:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - model_gateway.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      POLICY_URL: http://policy-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_model:$(DB_PW_MODEL)@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      LITELLM_URL: http://litellm:4000
+      EVAL_KEY: $(SVC_KEY_EVAL)
+    secrets:
+    - DB_PW_MODEL
+    - JWT_PUBLIC_KEY
+    - LITELLM_MASTER_KEY
+    - SVC_KEY_EVAL
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 640Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  context-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - context_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_context:$(DB_PW_CONTEXT)@postgres:5432/platform
+      REGISTRY_URL: http://registry-service:8000
+      MODEL_URL: http://model-gateway:8000
+      MEMORY_URL: http://memory-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+    secrets:
+    - DB_PW_CONTEXT
+    - JWT_PUBLIC_KEY
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  agent-runtime:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - agent_runtime.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_runtime:$(DB_PW_RUNTIME)@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      POLICY_URL: http://policy-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      APPROVAL_URL: http://approval-service:8000
+      CONTEXT_URL: http://context-service:8000
+      MODEL_URL: http://model-gateway:8000
+      MCP_GATEWAY_URL: http://mcp-gateway:8000/mcp
+      KAFKA_BROKERS: redpanda:9092
+      TEMPORAL_ADDRESS: temporal:7233
+      CHANNEL_URL: http://channel-gateway:8000
+      AGENT_PACKAGES: merchant_agents
+      SERVICE_KEY: $(SVC_KEY_RUNTIME)
+      WORKER_KEY: $(SVC_KEY_WORKER)
+      IDENTITY_URL: http://identity-service:8000
+    secrets:
+    - CHECKPOINT_KEY
+    - DB_PW_RUNTIME
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_RUNTIME
+    - SVC_KEY_WORKER
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 768Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  channel-gateway:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - channel_gateway.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      PACK_DIR: packs/merchant
+      SERVICE_KEY: $(SVC_KEY_CHANNEL)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_channel:$(DB_PW_CHANNEL)@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      APPROVAL_URL: http://approval-service:8000
+      IDENTITY_URL: http://identity-service:8000
+      RUNTIME_URL: http://agent-runtime:8000
+      AUDIT_URL: http://audit-service:8000
+      FINOPS_URL: http://finops-service:8000
+      EVAL_URL: http://eval-service:8000
+      MEMORY_URL: http://memory-service:8000
+      WORKER_KEY: $(SVC_KEY_WORKER)
+      PROVISIONING_URL: http://provisioning-service:8000
+      CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+    secrets:
+    - DB_PW_CHANNEL
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_CHANNEL
+    - SVC_KEY_WORKER
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  edge:
+    image: caddy:2.10-alpine
+    ports:
+    - 8443
+    - 8444
+    - 8445
+    probe:
+      exec:
+      - wget
+      - -qO-
+      - http://127.0.0.1:2019/config/
+    memory: 128Mi
+    volumes:
+    - kind: config
+      name: edge-0
+      path: /etc/caddy/Caddyfile
+      file: Caddyfile
+    - kind: disk
+      name: caddydata
+      path: /data
+      readOnly: false
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: false
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.12-alpine
+    env:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+    secrets:
+    - CLICKHOUSE_PASSWORD
+    ports:
+    - 8123
+    - 9000
+    probe:
+      http:
+        path: /ping
+        port: 8123
+    memory: 2Gi
+    volumes:
+    - kind: disk
+      name: chdata
+      path: /var/lib/clickhouse
+      readOnly: false
+    networks:
+    - default
+    wave: 0
+    opaquePorts: '9000'
+    dropCapabilities: false
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    command:
+    - sh
+    - -c
+    - mkdir -p /data/langfuse && exec minio server /data
+    env:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: $(MINIO_PASSWORD)
+      MINIO_KMS_SECRET_KEY: platform:$(MINIO_KMS_KEY)
+      MINIO_KMS_AUTO_ENCRYPTION: 'on'
+    secrets:
+    - MINIO_KMS_KEY
+    - MINIO_PASSWORD
+    ports:
+    - 9000
+    probe:
+      exec:
+      - mc
+      - ready
+      - local
+    memory: 512Mi
+    volumes:
+    - kind: disk
+      name: miniodata
+      path: /data
+      readOnly: false
+    networks:
+    - default
+    wave: 0
+    dropCapabilities: false
+  langfuse-web:
+    image: langfuse/langfuse:3
+    env:
+      NODE_OPTIONS: --max-old-space-size=1400
+      DATABASE_URL: postgresql://langfuse:$(LANGFUSE_DB_PASSWORD)@postgres:5432/langfuse?connection_limit=10
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_CLUSTER_ENABLED: 'false'
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: platform
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: $(MINIO_PASSWORD)
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: 'true'
+      SALT: $(LANGFUSE_SALT)
+      ENCRYPTION_KEY: $(LANGFUSE_ENCRYPTION_KEY)
+      NEXTAUTH_SECRET: $(LANGFUSE_SALT)
+      NEXTAUTH_URL: http://localhost:18030
+      TELEMETRY_ENABLED: 'false'
+      HOSTNAME: 0.0.0.0
+      LANGFUSE_INIT_ORG_ID: org-demo
+      LANGFUSE_INIT_PROJECT_ID: agent-platform
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: $(LANGFUSE_PUBLIC_KEY)
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: $(LANGFUSE_SECRET_KEY)
+      LANGFUSE_INIT_USER_EMAIL: admin@demo.example
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: $(LANGFUSE_UI_PASSWORD)
+    secrets:
+    - CLICKHOUSE_PASSWORD
+    - LANGFUSE_DB_PASSWORD
+    - LANGFUSE_ENCRYPTION_KEY
+    - LANGFUSE_PUBLIC_KEY
+    - LANGFUSE_SALT
+    - LANGFUSE_SECRET_KEY
+    - LANGFUSE_UI_PASSWORD
+    - MINIO_PASSWORD
+    ports:
+    - 3000
+    probe:
+      http:
+        path: /api/public/health
+        port: 3000
+    memory: 2Gi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: false
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    env:
+      NODE_OPTIONS: --max-old-space-size=1400
+      DATABASE_URL: postgresql://langfuse:$(LANGFUSE_DB_PASSWORD)@postgres:5432/langfuse?connection_limit=10
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_CLUSTER_ENABLED: 'false'
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: platform
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: $(MINIO_PASSWORD)
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: 'true'
+      SALT: $(LANGFUSE_SALT)
+      ENCRYPTION_KEY: $(LANGFUSE_ENCRYPTION_KEY)
+      NEXTAUTH_SECRET: $(LANGFUSE_SALT)
+      NEXTAUTH_URL: http://localhost:18030
+      TELEMETRY_ENABLED: 'false'
+      HOSTNAME: 0.0.0.0
+      LANGFUSE_INIT_ORG_ID: org-demo
+      LANGFUSE_INIT_PROJECT_ID: agent-platform
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: $(LANGFUSE_PUBLIC_KEY)
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: $(LANGFUSE_SECRET_KEY)
+      LANGFUSE_INIT_USER_EMAIL: admin@demo.example
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: $(LANGFUSE_UI_PASSWORD)
+    secrets:
+    - CLICKHOUSE_PASSWORD
+    - LANGFUSE_DB_PASSWORD
+    - LANGFUSE_ENCRYPTION_KEY
+    - LANGFUSE_PUBLIC_KEY
+    - LANGFUSE_SALT
+    - LANGFUSE_SECRET_KEY
+    - LANGFUSE_UI_PASSWORD
+    - MINIO_PASSWORD
+    ports:
+    - 3030
+    probe:
+      http:
+        path: /api/health
+        port: 3030
+    memory: 2Gi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: false
+  eval-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - eval_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      DATABASE_URL: postgresql://svc_eval:$(DB_PW_EVAL)@postgres:5432/platform
+      WORKER_KEY: $(SVC_KEY_WORKER)
+      IDENTITY_URL: http://identity-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      CHANNEL_URL: http://channel-gateway:8000
+      RUNTIME_URL: http://agent-runtime:8000
+      APPROVAL_URL: http://approval-service:8000
+      FIXTURES_URL: http://sandbox-domain-apis:8000
+      CORE_URL: http://mock-domain-apis:8000
+      SERVICE_KEY: $(SVC_KEY_EVAL)
+      MODEL_URL: http://model-gateway:8000
+      LANGFUSE_URL: http://langfuse-web:3000
+      MEMORY_URL: http://memory-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+      LANGFUSE_UI: http://localhost:18030
+    secrets:
+    - DB_PW_EVAL
+    - JWT_PUBLIC_KEY
+    - LANGFUSE_PUBLIC_KEY
+    - LANGFUSE_SECRET_KEY
+    - SVC_KEY_EVAL
+    - SVC_KEY_WORKER
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    - tools
+    wave: 2
+    dropCapabilities: true
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.1
+    args:
+    - redpanda
+    - start
+    - --mode=dev-container
+    - --smp=1
+    - --memory=512M
+    - --kafka-addr=0.0.0.0:9092
+    - --advertise-kafka-addr=redpanda:9092
+    ports:
+    - 9092
+    probe:
+      exec:
+      - sh
+      - -c
+      - rpk cluster health | grep -q 'Healthy:.*true'
+    memory: 1Gi
+    volumes:
+    - kind: disk
+      name: redpandadata
+      path: /var/lib/redpanda/data
+      readOnly: false
+    networks:
+    - default
+    - tools
+    wave: 0
+    opaquePorts: '9092'
+    dropCapabilities: false
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    env:
+      DB: postgres12
+      DB_PORT: '5432'
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal_svc
+      POSTGRES_PWD: $(TEMPORAL_DB_PASSWORD)
+      SQL_MAX_CONNS: '8'
+      SQL_VIS_MAX_CONNS: '4'
+    secrets:
+    - TEMPORAL_DB_PASSWORD
+    ports:
+    - 7233
+    probe:
+      exec:
+      - sh
+      - -c
+      - temporal --address $(hostname -i):7233 operator namespace describe default
+    memory: 512Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: false
+  workflow-worker:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - workflow_worker.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      SERVICE_KEY: $(SVC_KEY_WORKER)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      KAFKA_BROKERS: redpanda:9092
+      TEMPORAL_ADDRESS: temporal:7233
+      RUNTIME_URL: http://agent-runtime:8000
+      CHANNEL_URL: http://channel-gateway:8000
+      EVAL_URL: http://eval-service:8000
+      FINOPS_URL: http://finops-service:8000
+    secrets:
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_WORKER
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  memory-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - memory_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      POLICY_URL: http://policy-service:8000
+      SERVICE_KEY: $(SVC_KEY_MEMORY)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_memory:$(DB_PW_MEMORY)@postgres:5432/platform
+      KAFKA_BROKERS: redpanda:9092
+      IDENTITY_URL: http://identity-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      MODEL_URL: http://model-gateway:8000
+    secrets:
+    - DB_PW_MEMORY
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_MEMORY
+    - TENANT_KEK
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 2
+    dropCapabilities: true
+  knowledge-service:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - knowledge_service.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      POLICY_URL: http://policy-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_knowledge:$(DB_PW_KNOWLEDGE)@postgres:5432/platform
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      MODEL_URL: http://model-gateway:8000
+    secrets:
+    - DB_PW_KNOWLEDGE
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 768Mi
+    networks:
+    - default
+    - tools
+    wave: 2
+    dropCapabilities: true
+  knowledge:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - knowledge_mcp.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      KNOWLEDGE_URL: http://knowledge-service:8000
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  mcp-gateway:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - mcp_gateway.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      SERVICE_KEY: $(SVC_KEY_MCP)
+      IDENTITY_URL: http://identity-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_mcp:$(DB_PW_MCP)@postgres:5432/platform
+      REDIS_URL: redis://redis:6379/0
+      REGISTRY_URL: http://registry-service:8000
+      GUARDRAIL_URL: http://guardrail-service:8000
+      POLICY_URL: http://policy-service:8000
+      APPROVAL_URL: http://approval-service:8000
+    secrets:
+    - DB_PW_MCP
+    - JWT_PUBLIC_KEY
+    - SVC_KEY_MCP
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - default
+    - tools
+    wave: 2
+    dropCapabilities: true
+  mock-domain-apis:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mock_api.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      FIXTURES: 'true'
+      KAFKA_BROKERS: redpanda:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_mock:$(DB_PW_MOCK)@postgres:5432/platform
+    secrets:
+    - DB_PW_MOCK
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  sandbox-domain-apis:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mock_api.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      SANDBOX: 'true'
+      KAFKA_BROKERS: redpanda:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DATABASE_URL: postgresql://svc_sandbox:$(DB_PW_SANDBOX)@postgres:5432/platform?search_path=sandbox
+    secrets:
+    - DB_PW_SANDBOX
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  merchant-devices:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mcp.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MCP_SERVER: devices
+      MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  merchant-payments:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mcp.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MCP_SERVER: payments
+      MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  merchant-cases:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mcp.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MCP_SERVER: cases
+      MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  merchant-records:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_mcp.records:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MCP_SERVERS: merchant-crm,merchant-catalog,merchant-sales,merchant-disputes,merchant-onboarding
+      MOCK_API_URL: http://mock-domain-apis:8000
+      SANDBOX_API_URL: http://sandbox-domain-apis:8000
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  insurance-claims:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - claims_mcp.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    networks:
+    - tools
+    wave: 2
+    dropCapabilities: true
+  sandbox-runner:
+    image: agent-platform-sandbox:dev
+    probe:
+      exec:
+      - python
+      - -I
+      - /runner.py
+      - check
+    memory: 1536Mi
+    volumes:
+    - kind: disk
+      name: sandbox
+      path: /run/sandbox
+      readOnly: false
+    - kind: memory
+      name: tmp0
+      path: /work
+      size: 128Mi
+    networks:
+    - none
+    wave: 2
+    dropCapabilities: true
+    addCapabilities:
+    - SETUID
+    - SETGID
+    - CHOWN
+    - KILL
+    - DAC_OVERRIDE
+    readOnlyRoot: true
+  sandbox-tools:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - sandbox_tools.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      SANDBOX_SOCKET: /run/sandbox/runner.sock
+      SITES: '[a-z0-9-]+[.]example'
+    secrets:
+    - JWT_PUBLIC_KEY
+    ports:
+    - 8000
+    probe:
+      http:
+        path: /healthz
+        port: 8000
+    memory: 256Mi
+    volumes:
+    - kind: disk
+      name: sandbox
+      path: /run/sandbox
+      readOnly: true
+    networks:
+    - tools
+    - web
+    wave: 2
+    dropCapabilities: true
+  merchant-web:
+    image: agent-platform:dev
+    args:
+    - uvicorn
+    - merchant_web.main:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '80'
+    ports:
+    - 80
+    probe:
+      http:
+        path: /healthz
+        port: 80
+    memory: 256Mi
+    networks:
+    - web
+    wave: 2
+    dropCapabilities: true
+    runAsRoot: true
+    aliases:
+    - riverside-tacos.example
+    - northstar-trading.example
+    - clean-bakery.example
+    - planted.example
+    - redirect.example
+jobs:
+  migrate:
+    image: agent-platform:dev
+    args:
+    - python
+    - scripts/migrate.py
+    env:
+      OWNER_DATABASE_URL: postgresql://platform_owner:$(POSTGRES_PASSWORD)@postgres:5432/platform
+    secrets:
+    - DB_PW_APPROVAL
+    - DB_PW_AUDIT
+    - DB_PW_CHANNEL
+    - DB_PW_CONTEXT
+    - DB_PW_EVAL
+    - DB_PW_FINOPS
+    - DB_PW_GUARDRAIL
+    - DB_PW_IDENTITY
+    - DB_PW_KNOWLEDGE
+    - DB_PW_MCP
+    - DB_PW_MEMORY
+    - DB_PW_MOCK
+    - DB_PW_MODEL
+    - DB_PW_POLICY
+    - DB_PW_PROVISIONING
+    - DB_PW_REGISTRY
+    - DB_PW_RUNTIME
+    - DB_PW_SANDBOX
+    - DB_PW_SCALER
+    - POSTGRES_PASSWORD
+    - TEMPORAL_DB_PASSWORD
+    - TENANT_KEK
+    ports:
+    - 8000
+    memory: 768Mi
+    networks:
+    - default
+    wave: 1
+    dropCapabilities: true
+  seed:
+    image: agent-platform:dev
+    args:
+    - python
+    - -m
+    - scripts.seed
+    env:
+      OWNER_DATABASE_URL: postgresql://platform_owner:$(POSTGRES_PASSWORD)@postgres:5432/platform
+      IDENTITY_URL: http://identity-service:8000
+      REGISTRY_URL: http://registry-service:8000
+      CONTEXT_URL: http://context-service:8000
+      KNOWLEDGE_URL: http://knowledge-service:8000
+      EVAL_URL: http://eval-service:8000
+      PROVISIONING_URL: http://provisioning-service:8000
+    secrets:
+    - POSTGRES_PASSWORD
+    ports:
+    - 8000
+    memory: 256Mi
+    networks:
+    - default
+    wave: 1
+    dropCapabilities: true
+disks:
+  caddydata: 1Gi
+  sandbox: 1Gi
+  chdata: 8Gi
+  promdata: 4Gi
+  miniodata: 8Gi
+  pgdata: 8Gi
+  redisdata: 1Gi
+  redpandadata: 4Gi

@@ -46,7 +46,7 @@ async def search(token, query, **extra):
 
 async def briefing(db, branch="device", **extra):
     version = await db.fetchval(
-        "SELECT v.version_id FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support' AND v.stage='live' ORDER BY v.live_at DESC LIMIT 1"
+        "SELECT v.version_id FROM agent_versions v JOIN agents a USING (org_id, agent_id) WHERE a.name='merchant-support' AND v.org_id='org_demo' AND v.stage='live' ORDER BY v.live_at DESC LIMIT 1"
     )
     body = {"org_id": "org_demo", "subtenant_id": "mer_maria_bakery", "trace_id": f"trc_{uuid4().hex}", "agent_version_id": version,
             "run_id": f"run_{uuid4().hex}", "step": "x", "branch": branch, "prompt": "system", "query": "my reader disconnects"}  # fmt: skip

@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: agent-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: agent-operator}
+rules:
+  - {apiGroups: [platform.internal], resources: [agents, agents/status], verbs: [get, list, watch, patch]}
+  - {apiGroups: [""], resources: [events], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: agent-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: agent-operator}
+subjects: [{kind: ServiceAccount, name: agent-operator}]
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata: {name: agent-operator, annotations: {argocd.argoproj.io/sync-wave: "-2"}}
+spec:
+  vaultAuthRef: agent-platform
+  mount: kv
+  type: kv-v2
+  path: {{ .Values.vault.path }}/agent-operator
+  destination: {name: agent-operator, create: true, transformation: {excludeRaw: true}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agent-operator, annotations: {argocd.argoproj.io/sync-wave: "3"}}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}   # two operators would do everything twice
+  selector: {matchLabels: {app: agent-operator}}
+  template:
+    metadata: {labels: {app: agent-operator, net/default: "true"}}
+    spec:
+      serviceAccountName: agent-operator
+      containers:
+        - name: agent-operator
+          image: {{ include "image" (dict "root" $ "image" "agent-platform:dev") }}
+          args: [kopf, run, --standalone, --namespace, {{ .Release.Namespace }}, --liveness=http://0.0.0.0:8080/healthz, -m, agent_operator.main]
+          env:
+            - {name: SERVICE_KEY, valueFrom: {secretKeyRef: {name: agent-operator, key: SVC_KEY_OPERATOR}}}
+            - {name: IDENTITY_URL, value: "http://identity-service:8000"}
+            - {name: REGISTRY_URL, value: "http://registry-service:8000"}
+            - {name: PROVISIONING_URL, value: "http://provisioning-service:8000"}
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          startupProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 3, failureThreshold: 40}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20, timeoutSeconds: 5}

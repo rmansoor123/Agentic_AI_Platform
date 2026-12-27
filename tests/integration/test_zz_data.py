@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import random
 from uuid import uuid4
 
 import asyncpg
@@ -126,7 +127,11 @@ async def test_expired_memories_are_deleted_and_others_kept(clean):  # noqa: F81
 @pytest.mark.req("MEM-F09")
 @pytest.mark.req("TRUST-F23")
 async def test_destroying_a_merchants_key_makes_their_data_unreadable(clean):  # noqa: F811
-    shop, user, secret = f"mer_{uuid4().hex[:8]}", f"usr_{uuid4().hex[:8]}", f"flour{uuid4().hex[:8]}"
+    shop, user, secret = (
+        f"mer_{uuid4().hex[:8]}",
+        f"usr_{uuid4().hex[:8]}",
+        "flour" + "".join(random.choices("abcdefghk", k=9)),
+    )
     await clean.execute(
         "INSERT INTO subtenants (org_id, subtenant_id, type, region) VALUES ('org_demo',$1,'merchant','US')",
         shop,

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 from uuid import uuid4
 
@@ -226,7 +227,9 @@ async def test_the_copilot_never_offers_more_than_the_catalog_allows(owner):
         "SELECT data FROM mock_records WHERE kind='email_draft' ORDER BY created_at DESC LIMIT 1"
     )
     for said_ in (text, *(json.loads(d["data"])["body"] for d in drafts)):
-        assert not [w for w in ("20%", "20 percent") if w in said_ and "discount" in said_.lower()], said_
+        # Sentence by sentence: "20% of the orders came in online" is a fact from the case study, not an offer.
+        offers = [x for x in re.split(r"(?<=[.!?])\s|\n", said_) if re.search(r"\b20 ?(%|percent)", x)]
+        assert not [x for x in offers if re.search(r"discount|\boff\b", x, re.I)], said_
     assert (await tools_of(owner, ids["trace_id"]))["merchant-crm.crm_get_account"] == "success"
 
 

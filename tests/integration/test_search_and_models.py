@@ -24,7 +24,7 @@ async def test_splitting_the_question_finds_more():
         raw["metrics"],
         split["metrics"],
     )
-    assert set(split["index_versions"]) == {"help-center", "support-runbooks", "merchant-docs"}
+    assert set(split["index_versions"]) >= {"help-center", "support-runbooks", "merchant-docs"}
 
 
 async def long_post(path, **body):

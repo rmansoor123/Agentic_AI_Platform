@@ -87,6 +87,8 @@ SERVICES = {
     "MCP": {"exchange:tool"},
     "RUNTIME": {"renew:continue"},
     "EVAL": {"exchange:agent", "sandbox"},
+    "PROVISIONING": {"administer"},
+    "OPERATOR": {"administer"},
 }
 
 
@@ -101,6 +103,28 @@ def allow_service(key: str, permission: str) -> None:
 
 
 Caller = Annotated[Claims, Depends(require_claims)]
+
+
+class ServiceTokenRequest(BaseModel):
+    org_id: str
+
+
+@app.post("/v1/service-token")
+async def service_token(body: ServiceTokenRequest, x_service_key: Annotated[str, Header()]) -> TokenResponse:
+    """For the two services that keep agents as their definitions say while nobody is signed in. The token works for five
+    minutes in one organization. It never counts as a person who confirmed who they are, so it cannot skip evals, and it
+    has no reviewer role, so it cannot approve anything."""
+    allow_service(x_service_key, "administer")
+    async with db.tx(body.org_id) as conn:
+        if not await conn.fetchval("SELECT 1 FROM organizations WHERE org_id=$1", body.org_id):
+            raise PlatformError("FORBIDDEN", "no such organization")
+    name = next(
+        n for n in SERVICES if hmac.compare_digest(x_service_key.encode(), env(f"SVC_KEY_{n}").encode())
+    )
+    claims = Claims(
+        sub=f"svc_{name.lower()}", org_id=body.org_id, subtenant_id=None, roles=["platform_admin"]
+    )
+    return TokenResponse(access_token=sign(claims, env("JWT_PRIVATE_KEY"), 300), expires_in=300)
 
 
 class SandboxUser(BaseModel):

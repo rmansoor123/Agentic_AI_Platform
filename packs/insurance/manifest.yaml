@@ -1,0 +1,20 @@
+# A second industry, kept small on purpose: one tool server, one agent, one guide (PACK-F04). It shows that nothing in the
+# platform depends on merchants. Everything in it is made up.
+name: insurance
+version: 1.0.0
+title: Insurance claims
+about: Tells policyholders where their claim stands and what happens next.
+owner_team: claims-service
+cost_center: CL-10
+default_agent: claims-status
+owner_roles: [policyholder]
+data_classes:
+  policyholder_confidential: the policyholder it belongs to, and agents cleared for that class
+servers:
+  insurance-claims: {url: "http://insurance-claims:8000/insurance-claims/mcp", image: "agent-platform:dev"}
+knowledge:
+  claims-guide: {sensitivity: public, data_class: public, owner_team: claims-service, cost_center: CL-10}
+agents: {claims-status: support}
+tools:
+  insurance-claims.find_claims: {claims: policyholder_confidential, claim_id: policyholder_confidential, kind: policyholder_confidential, status: policyholder_confidential, reported_on: policyholder_confidential, number_of_missing_documents: policyholder_confidential}
+  insurance-claims.get_claim: {claim_id: policyholder_confidential, kind: policyholder_confidential, status: policyholder_confidential, reported_on: policyholder_confidential, missing_documents: policyholder_confidential, adjuster_visit: policyholder_confidential, next_step: policyholder_confidential, reserve_usd: restricted}

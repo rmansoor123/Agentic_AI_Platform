@@ -1,0 +1,51 @@
+# The networks of compose as rules: a pod hears only from pods that share one of its networks (TOOL-F01), and the code
+# sandbox neither hears nor says anything (INFRA-F08).
+{{- range $net := list "default" "tools" "web" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: net-{{ $net }}}
+spec:
+  podSelector: {matchLabels: {net/{{ $net }}: "true"}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {net/{{ $net }}: "true"}}}]
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: sandbox-alone}
+spec:
+  podSelector: {matchLabels: {net/none: "true"}}
+  policyTypes: [Ingress, Egress]
+---
+# Pods on an internal network only may talk to each other, to name lookup and to the mesh, not to the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: internal-stays-inside}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: net/default, operator: DoesNotExist}
+      - {key: net/none, operator: DoesNotExist}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {}}]
+    - to: [{namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [kube-system, linkerd]}]}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: edge-from-outside}
+spec:
+  podSelector: {matchLabels: {app: edge}}
+  policyTypes: [Ingress]
+  ingress: [{ports: [{port: 8443}, {port: 8444}, {port: 8445}]}]
+---
+# KEDA asks Postgres how many runs are in progress; the operator needs three services.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-from-keda}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}}], ports: [{port: 5432}, {port: 4143}]}]   # 4143 is the proxy of the mesh

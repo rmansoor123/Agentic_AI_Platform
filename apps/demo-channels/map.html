@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How it fits together</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+<style>
+main{max-width:1120px}
+.jump{display:flex;flex-wrap:wrap;gap:4px 20px;margin:8px 0 0}.jump a{padding:10px 0}
+.map{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;margin:16px 0}
+.flow{display:grid;gap:4px;align-content:start}
+.band{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.band h3{margin-bottom:2px}.band>p{color:var(--soft);margin-bottom:8px}
+.band.ends{background:transparent;border-style:dashed}
+.band.control{border-color:var(--go);align-self:stretch}
+.boxes{display:flex;flex-wrap:wrap;gap:8px}.boxes span{border:1px solid var(--line);border-radius:6px;background:#f7f8f7;padding:6px 10px}
+.control .boxes{display:grid}
+.arrow{text-align:center;color:var(--soft);padding:4px 0}
+.steps{margin:0;padding-left:28px}.steps li{padding:8px 0;border-bottom:1px solid var(--line)}.steps li:last-child{border:0}.steps b{font-weight:600}
+td:first-child{font-weight:600;min-width:170px}td{min-width:120px}
+@media(max-width:800px){.map{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>How it fits together</h1>
+<p>The platform runs AI agents for a company. An agent does the talking and thinking. The platform decides what it may see, do and spend, and records everything.</p>
+<div class="jump"><a href="#picture">The picture</a><a href="#question">One question, step by step</a><a href="#making">How an agent is made</a><a href="#parts">Every component</a><a href="#tools">Tools agents can use</a><a href="#industry">Packs and agents</a></div>
+
+<h2 id="picture" style="margin-top:24px">The picture</h2>
+<div class="map">
+<div class="flow">
+<div class="band ends"><h3>People and events</h3><p style="margin:0">A customer, a colleague, a business event or another agent</p></div>
+<div class="arrow" aria-hidden="true">↓ question &nbsp; ↑ answer</div>
+<div class="band"><h3>1. Experience</h3><p>Where people and systems reach agents</p><div class="boxes"><span>Channel gateway</span><span>Chat, card reader, text messages</span><span>Portal</span></div></div>
+<div class="arrow" aria-hidden="true">↓ ↑</div>
+<div class="band"><h3>2. Runtime</h3><p>Does the work for every question</p><div class="boxes"><span>Agent runtime</span><span>Workflow worker</span><span>Context</span><span>Memory</span><span>Knowledge</span><span>Model gateway</span><span>Tool gateway</span></div></div>
+<div class="arrow" aria-hidden="true">↓ ↑ only through the two gateways</div>
+<div class="band ends"><h3>What agents use</h3><div class="boxes" style="margin-top:8px"><span>AI models: on this computer or hosted</span><span>Business systems: devices, payments, cases, CRM</span><span>Sandbox for code and websites</span></div></div>
+</div>
+<div class="band control"><h3>3. Control</h3><p>Sets the rules and watches every step on the left</p><div class="boxes"><span>Identity: who is asking</span><span>Policy: is it allowed</span><span>Guardrails: is the text safe</span><span>Approvals: a person decides</span><span>Registry: agents and rights</span><span>Evals: is it good enough</span><span>Finance: what does it cost</span><span>Audit and traces: what happened</span></div></div>
+</div>
+<div class="band"><h3>4. Build and foundation</h3><p>How agents are made, and what everything stands on</p><div class="boxes"><span>Builder and command line</span><span>Provisioning</span><span>Industry packs</span><span>Databases</span><span>Event bus</span><span>Docker, and Kubernetes in progress</span></div></div>
+
+<section id="question"><h2>One question, step by step</h2>
+<p class="soft">Maria, who owns a bakery, writes: “My deposit didn't arrive and my card reader keeps disconnecting.”</p>
+<ol class="steps">
+<li><b>Channel gateway</b> takes the message. <b>Identity</b> gives the agent a short-lived key that works for Maria's shop only.</li>
+<li><b>Guardrails</b> remove private numbers and attacks from the text.</li>
+<li><b>Agent runtime</b> starts the version in service, which it looks up in the <b>registry</b>. The agent sees two problems and works on both at the same time.</li>
+<li>For each step, <b>context</b> collects the instructions, what <b>memory</b> knows about the shop, and matching help articles from <b>knowledge</b>.</li>
+<li><b>Model gateway</b> picks an allowed AI model, keeps to the budget and writes down the cost.</li>
+<li>The agent asks for tools. <b>Tool gateway</b> checks each request with <b>policy</b>. Reading the reader's health is fine. Updating it needs Maria's yes, so <b>approvals</b> asks her.</li>
+<li>The deposit is on hold. The agent may not release it, so it opens a case for the risk team.</li>
+<li><b>Guardrails</b> check the answer: no promises about money, no private data. Then Maria gets it.</li>
+<li><b>Workflow worker</b> waits, for days if needed. When the risk team decides, Maria gets a text message.</li>
+<li>Afterwards, <b>memory</b> keeps useful facts, <b>finance</b> adds up the cost, and <b>audit</b> has every step.</li>
+</ol>
+<p>Try it: <a href="index.html">be Maria</a>, then <a href="review.html">be the risk team</a>, then <a href="audit.html">read what happened</a>.</p></section>
+
+<section id="making"><h2>How an agent is made</h2>
+<ol class="steps">
+<li><b>Describe it</b> in the <a href="builder.html">builder</a> or in a file: its goal, tools, knowledge, limits and budget.</li>
+<li><b>Check it.</b> The platform points out mistakes and rules that are broken.</li>
+<li><b>Try it</b> in the <a href="playground.html">playground</a>, on made-up systems.</li>
+<li><b>Review it.</b> The higher the risk, the more <a href="approve.html">reviewers</a>: security, privacy, risk.</li>
+<li><b>Test it.</b> Evals play its test questions, and attacks for riskier agents. If it fails, it is not released.</li>
+<li><b>Release it.</b> Provisioning sets up its identity, rights and budget. A new version can start with a small share of customers.</li>
+<li><b>Watch it.</b> <a href="quality.html">Quality</a>, <a href="portfolio.html">cost and value</a>, and an <a href="switch.html">off switch</a>.</li>
+</ol></section>
+
+<section id="parts"><h2>Every component</h2><p class="soft">What it does, and the software it is built with.</p><div id="components"></div></section>
+
+<section id="tools"><h2>Tools agents can use</h2>
+<p>A tool is one thing an agent can do in a business system, such as “get deposit status”. The risk level decides how freely an agent may use it.</p>
+<div id="tiers"></div>
+<p style="margin-top:16px">In service now:</p><p id="state" class="soft" role="status">Loading…</p><div id="toollist"></div></section>
+
+<section id="industry"><h2>Packs and agents</h2>
+<p>The platform itself knows no industry. A pack brings one: its agents, tools, knowledge and rules. Two packs exist: merchant services, and a small one for insurance claims.</p>
+<div id="agents"></div></section>
+</main>
+<script src="nav.js"></script><script src="portal.js"></script>
+<script>
+const link=(text,href)=>{const a=el('a',text);a.href=href;return a};
+const parts=[
+['Experience',[['Channel gateway','Takes messages from every channel and streams answers back','FastAPI, Redis'],['Portal','These pages','HTML and JavaScript'],['Entrance','Encrypts what comes from outside','Caddy']]],
+['Runtime',[['Agent runtime','Runs an agent step by step and continues after a crash','LangGraph'],['Workflow worker','Waits hours or days for a decision or an event','Temporal'],['Context service','Puts together what the model gets to read, within a size limit','Python'],['Memory service','What agents remember about a customer, and forget on request','PostgreSQL, pgvector'],['Knowledge service','Finds the right passages in documents and names the source','pgvector, local ranking model'],['Model gateway','The only way to an AI model: choice, fallback, budget, cost','LiteLLM, Ollama, OpenAI'],['Tool gateway','The only way to a tool: rights, rules, confirmation, records','MCP'],['Sandbox','Runs code without network access; reads listed websites only','Docker']]],
+['Control',[['Identity service','Short-lived keys for each person, agent and run','Signed tokens (JWT)'],['Policy service','Decides what is allowed, outside the AI model','Open Policy Agent'],['Guardrail service','Finds private data, attacks and forbidden promises','Presidio, local attack detector'],['Approval service','Confirmations by customers and decisions by reviewers','PostgreSQL'],['Registry','Every agent, version, tool, right and owner; the off switch','PostgreSQL'],['Eval service','Test questions, attacks, trials and daily grades','Own test runner, promptfoo'],['Finance service','Budgets, cost per agent, alerts','Prometheus'],['Audit service','A record that shows if anybody changed it','PostgreSQL, MinIO'],['Traces and dashboards','Each step of each answer; speed and errors','OpenTelemetry, Langfuse, Grafana']]],
+['Build and foundation',[['Builder and command line','Make, try and release agents','Templates'],['Provisioning service','Turns a description into a working agent and repairs changes made by hand','Python'],['Main database','Everything the platform must keep, separated by organization','PostgreSQL'],['Short-term store','Live answers and locks','Redis'],['Event bus','Tells services what happened','Redpanda'],['File store','Evidence and reports','MinIO'],['Running it','On one computer now; Kubernetes is written but not tried yet','Docker Compose']]]];
+$('components').append(...parts.flatMap(([name,rows])=>{const h=el('h3',name);h.style.margin='16px 0 0';return[h,table(['Component','What it does','Built with'],rows)]}));
+$('tiers').append(table(['Level','Meaning','Example'],[['T0','Read, not sensitive','Reader health'],['T1','Read, sensitive','Deposit status'],['T2','Small change that can be undone or checked','Open a support case'],['T3','Real effect: the customer must say yes','Update the reader'],['T4','Never by an agent, only by people','Release a held deposit']]));
+$('agents').append(table(['Agent','What it does','Try it'],[['Merchant support','Helps with card readers and deposits',link('Merchant chat','index.html')],['Sales copilot','Prepares sales meetings and drafts emails',link('Sales sidebar','crm.html')],['Onboarding risk','Checks new merchants; an underwriter decides',link('Review queues','review.html')],['Sales analysis','Explains why sales went up or down',link('Playground','playground.html')],['Chargeback monitor','Drafts answers to disputed payments; sent only after a yes',link('Playground','playground.html')],['Claims status','Tells policyholders where their claim stands','Installed on request: insurance pack']]));
+load('tools').then(t=>{$('state').textContent=t.length+' tools. The catalog shows their owners and who uses them.';$('state').after(link('Open the catalog','catalog.html?show=tools'));$('toollist').append(table(['Tool','What it does','Level'],t.map(x=>[el('span',x.name,'id'),x.description,x.risk_tier])))}).catch(e=>{$('state').textContent=e.message});
+</script>
+</body>
+</html>

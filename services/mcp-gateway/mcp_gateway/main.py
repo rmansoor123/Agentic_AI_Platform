@@ -20,6 +20,7 @@ from common.errors import PlatformError
 from common.ids import new_id
 from common.service import create_app
 from common.tenancy import TenantDB
+from common.timing import waiting, watch
 from fastapi import FastAPI
 from mcp import Client
 from mcp import types as t
@@ -119,13 +120,14 @@ async def guard(
     trace_id: str | None,
 ) -> dict[str, Any] | None:
     """The screened data, or None if it must not pass. An unreachable guardrail raises, so nothing passes unchecked."""
-    r = await api(
-        "POST", "GUARDRAIL_URL", "/v1/check", token,
-        {
-            "checkpoint": checkpoint, "agent_version_id": claims.actor, "trace_id": trace_id, "org_id": claims.org_id,
-            "content": {"data": data}, "context": {"risk_tier": version["risk_tier"]},
-        },
-    )  # fmt: skip
+    with waiting("guardrail"):
+        r = await api(
+            "POST", "GUARDRAIL_URL", "/v1/check", token,
+            {
+                "checkpoint": checkpoint, "agent_version_id": claims.actor, "trace_id": trace_id, "org_id": claims.org_id,
+                "content": {"data": data}, "context": {"risk_tier": version["risk_tier"]},
+            },
+        )  # fmt: skip
     return None if r["action"] in ("block", "escalate") else r["content"]["data"]
 
 
@@ -284,7 +286,8 @@ async def run(
         if prior.status == "done" and prior.result is not None:
             return policy | prior.result | {"replayed": True}
     try:
-        raw = await invoke(grant, args, tool_token)
+        with waiting("tool"):
+            raw = await invoke(grant, args, tool_token)
         await breaker.record(breaker_key, ok=True)
     except Exception:
         await breaker.record(breaker_key, ok=False)
@@ -317,6 +320,7 @@ async def call_tool(ctx: Any, params: t.CallToolRequestParams) -> t.CallToolResu
     args, meta, started = params.arguments or {}, dict(ctx.meta or {}), time.monotonic()
     warnings: list[str] = []
     with (
+        watch("tool_call", tool=params.name),
         remote_trace(ctx.request.headers),
         span("execute_tool", params.name, **{"gen_ai.tool.name": params.name, "org_id": claims.org_id}) as s,
     ):

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-platform
+description: The whole agent platform on one Kubernetes cluster. Services come from generated.yaml, which docker-compose.yml makes.
+type: application
+version: 0.9.0
+appVersion: "0.9.0"

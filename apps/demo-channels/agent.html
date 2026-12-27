@@ -41,7 +41,7 @@ const el=(tag,text,cls)=>{const e=document.createElement(tag); if(text!==undefin
 const words=s=>s.replaceAll('_',' ').replace(/ usd$/,' (USD)').replace(/ s$/,' (s)').replace('p95','95th percentile');
 const shown=(m,v)=>v===undefined||v===null?'–':/_usd$/.test(m)?'$'+v.toFixed(4):/_s$|cases$|^cases/.test(m)?String(v):(v*100).toFixed(1)+'%';
 const stage=v=>v.canary_percent?`canary, ${v.canary_percent}% of new chats`:v.inService?'in service':v.stage==='live'?'was in service':'candidate';
-function table(head,rows){const w=el('div','','wide'),t=el('table'),h=el('tr');head.forEach((x,i)=>h.append(el('th',x,i?'n':'')));t.append(h);
+function table(head,rows){const w=el('div','','wide'),t=el('table'),h=el('tr');w.tabIndex=0;w.setAttribute('role','region');w.setAttribute('aria-label',head.join(', '));head.forEach((x,i)=>h.append(el('th',x,i?'n':'')));t.append(h);
   for(const r of rows){const tr=el('tr');r.forEach((x,i)=>tr.append(x instanceof Node?x:el('td',x,i?'n':'')));t.append(tr)}w.append(t);return w}
 function list(items){const u=el('ul');items.forEach(i=>u.append(el('li',i)));return u}
 function show(v){

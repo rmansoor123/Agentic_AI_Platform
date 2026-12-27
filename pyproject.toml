@@ -36,16 +36,22 @@ dependencies = [
   "tokenizers>=1.0.1",
   "numpy>=2.4.6",
   "pyarrow>=27.0.0",
+  "kopf>=1.39",
 ]
 [dependency-groups]
+browser = [
+    "axe-playwright-python>=0.1.10",
+    "playwright>=1.66.1",
+]
 dev = ["asyncpg-stubs", "mypy>=1.13", "pip-audit", "pre-commit", "pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "ruff>=0.8"]
+load = ["locust>=2.32"]
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 [tool.pytest.ini_options]
-pythonpath = [".", "libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "services/guardrail-service", "services/model-gateway", "services/context-service", "services/agent-runtime", "services/channel-gateway", "services/eval-service", "services/knowledge-service", "services/memory-service", "services/workflow-worker", "services/audit-service", "services/finops-service", "services/provisioning-service", "services/sandbox-tools", "packs/merchant"]
+pythonpath = [".", "libs", "services/identity-service", "services/registry-service", "services/policy-service", "services/approval-service", "services/mcp-gateway", "services/guardrail-service", "services/model-gateway", "services/context-service", "services/agent-runtime", "services/channel-gateway", "services/eval-service", "services/knowledge-service", "services/memory-service", "services/workflow-worker", "services/audit-service", "services/finops-service", "services/provisioning-service", "services/sandbox-tools", "services/agent-operator", "packs/merchant", "packs/insurance"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -63,7 +69,7 @@ ignore = ["E501"]  # ruff format owns layout; long SQL strings stay on one line
 "services/memory-service/**" = ["S608"]  # joins constant SQL fragments; values are always parameters
 "services/{finops,eval}-service/**" = ["S608"]  # the same
 [tool.mypy]
-mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:services/model-gateway:services/context-service:services/agent-runtime:services/channel-gateway:services/eval-service:services/knowledge-service:services/memory-service:services/workflow-worker:services/audit-service:services/finops-service:services/provisioning-service:services/sandbox-tools:packs/merchant"
+mypy_path = "libs:services/identity-service:services/registry-service:services/policy-service:services/approval-service:services/mcp-gateway:services/guardrail-service:services/model-gateway:services/context-service:services/agent-runtime:services/channel-gateway:services/eval-service:services/knowledge-service:services/memory-service:services/workflow-worker:services/audit-service:services/finops-service:services/provisioning-service:services/sandbox-tools:services/agent-operator:packs/merchant:packs/insurance"
 explicit_package_bases = true
 strict = true
 [[tool.mypy.overrides]]

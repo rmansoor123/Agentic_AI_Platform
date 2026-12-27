@@ -74,6 +74,7 @@ services:
       DB_PW_SANDBOX: ${DB_PW_SANDBOX:?run make env}
       DB_PW_FINOPS: ${DB_PW_FINOPS:?run make env}
       DB_PW_PROVISIONING: ${DB_PW_PROVISIONING:?run make env}
+      DB_PW_SCALER: ${DB_PW_SCALER:?run make env}
     depends_on: {postgres: {condition: service_healthy}}
   identity-service:
     <<: *service
@@ -88,15 +89,18 @@ services:
       SVC_KEY_MCP: ${SVC_KEY_MCP:?run make env}
       SVC_KEY_RUNTIME: ${SVC_KEY_RUNTIME:?run make env}
       SVC_KEY_EVAL: ${SVC_KEY_EVAL:?run make env}
+      SVC_KEY_PROVISIONING: ${SVC_KEY_PROVISIONING:?run make env}
+      SVC_KEY_OPERATOR: ${SVC_KEY_OPERATOR:?run make env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports: ["127.0.0.1:${PORT_IDENTITY:-18001}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: &health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
-      interval: 5s
-      start_period: 10s
-      retries: 12
+      interval: 20s        # each check starts Python; every 5 s in 25 containers kept a whole core busy
+      start_period: 90s
+      start_interval: 2s
+      retries: 3
   opa:
     image: openpolicyagent/opa:1.0.0-static
     restart: unless-stopped
@@ -184,6 +188,7 @@ services:
     command: ["uvicorn", "provisioning_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       DATABASE_URL: postgresql://svc_provisioning:${DB_PW_PROVISIONING:?run make env}@postgres:5432/platform
+      SERVICE_KEY: ${SVC_KEY_PROVISIONING}
       IDENTITY_URL: http://identity-service:8000
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -304,6 +309,7 @@ services:
     healthcheck: *health
   agent-runtime:
     <<: *service
+    mem_limit: 768m   # 50 conversations at once
     command: ["uvicorn", "agent_runtime.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
@@ -360,6 +366,16 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *health
+  # The only way in from outside (XC-SEC-04). The plain ports above are for tools on this machine and listen on 127.0.0.1.
+  edge:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    environment: {CONFIG_SHA: "${CONFIG_SHA:-}"}
+    volumes: ["./deploy/edge/Caddyfile:/etc/caddy/Caddyfile:ro", "caddydata:/data"]
+    ports: ["127.0.0.1:${PORT_EDGE:-18443}:8443", "127.0.0.1:${PORT_EDGE_TRACES:-18444}:8444", "127.0.0.1:${PORT_EDGE_DASHBOARDS:-18445}:8445"]
+    depends_on: {channel-gateway: {condition: service_healthy}}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"], interval: 5s, retries: 12}
   clickhouse:
     image: clickhouse/clickhouse-server:24.12-alpine
     restart: unless-stopped
@@ -649,6 +665,14 @@ services:
       mock-domain-apis: {condition: service_healthy}
       sandbox-domain-apis: {condition: service_healthy}
     healthcheck: *health
+  insurance-claims:   # the only container of the second pack (PACK-F04)
+    <<: *service
+    command: ["uvicorn", "claims_mcp.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    networks: [tools]
+    healthcheck: *health
   sandbox-runner:   # runs code that a model wrote: no network, nothing to write to but its own memory (ADR-0033)
     build: services/sandbox-runner
     image: agent-platform-sandbox:dev
@@ -710,6 +734,7 @@ networks:
 configs:
   alert_key: {content: "${ALERT_KEY:?run make env}"}
 volumes:
+  caddydata:
   sandbox:
   chdata:
   promdata:

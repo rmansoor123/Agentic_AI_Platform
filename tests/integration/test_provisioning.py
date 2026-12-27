@@ -1,5 +1,6 @@
 """From a definition to a running agent, and back to the definition after somebody changed something by hand (M6)."""
 
+import asyncio
 import time
 from uuid import uuid4
 
@@ -111,6 +112,17 @@ async def test_what_was_changed_by_hand_is_put_right_once(owner):  # noqa: F811
     assert await repairs(name) == []
     kinds = "SELECT count(*) FROM audit_events WHERE kind='grants.reconciled' AND detail->>'agent'=$1"
     assert await owner.fetchval(kinds, name) == 1
+
+
+@pytest.mark.req("DEV-F04")
+async def test_a_deleted_right_comes_back_without_anybody_asking(owner):  # noqa: F811
+    """The service looks every minute, with a token of its own. Nothing here calls it."""
+    _, version = await running(f"prov-{uuid4().hex[:8]}")
+    there = "SELECT count(*) FROM tool_grants WHERE version_id=$1 AND tool_name=$2 AND revoked_at IS NULL"
+    await owner.execute("DELETE FROM tool_grants WHERE version_id=$1 AND tool_name=$2", version, PUSH)
+    async with asyncio.timeout(150):
+        while not await owner.fetchval(there, version, PUSH):  # noqa: ASYNC110
+            await asyncio.sleep(3)
 
 
 @pytest.mark.req("DEV-F04")

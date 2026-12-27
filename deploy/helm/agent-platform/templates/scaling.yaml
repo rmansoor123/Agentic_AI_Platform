@@ -1,0 +1,37 @@
+# Runs in progress are the queue (INFRA-F05). A runtime that goes away hands its unfinished runs to the others (ORCH-F03).
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata: {name: scaler, annotations: {argocd.argoproj.io/sync-wave: "-2"}}
+spec:
+  vaultAuthRef: agent-platform
+  mount: kv
+  type: kv-v2
+  path: {{ .Values.vault.path }}/scaler
+  destination: {name: scaler, create: true, transformation: {excludeRaw: true}}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata: {name: scaler, annotations: {argocd.argoproj.io/sync-wave: "2"}}
+spec: {secretTargetRef: [{parameter: password, name: scaler, key: DB_PW_SCALER}]}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: agent-runtime, annotations: {argocd.argoproj.io/sync-wave: "3"}}
+spec:
+  scaleTargetRef: {name: agent-runtime}
+  minReplicaCount: {{ .Values.runtime.minReplicas }}
+  maxReplicaCount: {{ .Values.runtime.maxReplicas }}
+  pollingInterval: 5
+  cooldownPeriod: 60
+  advanced: {horizontalPodAutoscalerConfig: {behavior: {scaleDown: {stabilizationWindowSeconds: 60}}}}
+  triggers:
+    - type: postgresql
+      authenticationRef: {name: scaler}
+      metadata:
+        host: postgres.{{ .Release.Namespace }}.svc.cluster.local
+        port: "5432"
+        userName: svc_scaler
+        dbName: platform
+        sslmode: disable     # the mesh encrypts it
+        query: SELECT runs_in_progress()
+        targetQueryValue: {{ .Values.runtime.runsPerReplica | quote }}

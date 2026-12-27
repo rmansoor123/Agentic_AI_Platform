@@ -1,0 +1,23 @@
+{{- range $name, $size := .Values.disks }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1", argocd.argoproj.io/sync-options: "Prune=false"}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ $size }}}}
+{{- end }}
+{{- range $path, $_ := .Files.Glob "files/*.json" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ base $path | trimSuffix ".json" }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+data:
+  {{- range $file, $text := $.Files.Get $path | fromJson }}
+  {{ $file | replace "/" "__" }}: {{ $text | toJson }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quickstarts</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="nav.css"><link rel="stylesheet" href="portal.css">
+<style>section ol{margin:0;padding-left:24px}section li{padding:4px 0}pre{background:#eef0ef;border-radius:6px;padding:12px;overflow-x:auto;margin:8px 0;font:14px/1.5 ui-monospace,Menlo,monospace}section>h2{margin-bottom:4px}</style>
+</head>
+<body>
+<main>
+<h1>Quickstarts</h1>
+<p class="soft">Pick what you want to do.</p>
+<section id="builder" aria-labelledby="b"><h2 id="b">Build an agent</h2>
+<p class="soft">For people who know the job the agent should do. No code needed.</p>
+<ol>
+<li>Look in the <a href="catalog.html">catalog</a> for an agent that does something similar. If you are not sure an agent is worth it, score the <a href="ideas.html">idea</a> first.</li>
+<li>Open the <a href="builder.html">builder</a>, choose a template and answer its questions. Pick only the tools the agent needs.</li>
+<li>Try it in the <a href="playground.html">playground</a>. It works on made-up systems, so nothing you do there is real.</li>
+<li>Add the questions it must get right. They are played before every release.</li>
+<li>Submit it. A low-risk agent goes into service when its cases pass. A higher risk waits for a reviewer.</li>
+</ol>
+<p>To continue in files or in Python, from the project folder (<code>agent</code> stands for <code>uv run python scripts/agent.py</code>):</p>
+<pre tabindex="0" role="region" aria-label="Commands to export an agent">agent export my-agent
+agent run agents/my-agent "a question"
+agent deploy agents/my-agent</pre></section>
+<section id="tools" aria-labelledby="t"><h2 id="t">Publish a tool</h2>
+<p class="soft">For developers who want agents to use their system.</p>
+<ol>
+<li>Make a tool server from the template. Sign-in checks, argument checks and logs are already in it.</li>
+<li>Write the tool in <code>main.py</code>. Pass the caller's token on, so your system also checks who is asking.</li>
+<li>In <code>tools.yaml</code>, give the tool a risk tier: T0 and T1 read, T2 makes a small change, T3 needs the customer's yes, T4 is for people only. Give every field it returns a data class.</li>
+<li>Run the contract check until it finds nothing.</li>
+<li>Add the server to a pack's manifest and install the pack. A security reviewer approves the server and the exact text of its tools.</li>
+</ol>
+<pre tabindex="0" role="region" aria-label="Commands to make a tool server">agent new-server my-shop --tool look_up
+PYTHONPATH=libs uv run python -m mcp_kit.contract tool-servers/my-shop
+make pack ACTION=install PACK=my-pack ORG=org_demo</pre></section>
+<section id="reviewer" aria-labelledby="r"><h2 id="r">Review an agent</h2>
+<p class="soft">For security, privacy and risk reviewers.</p>
+<ol>
+<li>Open <a href="approve.html">agent approvals</a>. Each entry shows which kind of reviewer it waits for.</li>
+<li>Read what changed since the version in service: tools, data, limits and instructions.</li>
+<li>Look at the <a href="agent.html">scorecard</a>. Your approval does not replace it: a version that failed its checks stays out of service unless an administrator overrides that with a second factor and a reason that is recorded.</li>
+<li>Ask three things. Does it need every tool it has? Does it see data it does not need? Who decides when it is wrong?</li>
+<li>Approve, or send it back with a reason that its owner can act on. You cannot approve your own agent.</li>
+</ol>
+<p>If an agent in service does harm, stop it with the <a href="switch.html">off switch</a> first and look into it in the <a href="audit.html">audit</a> afterwards.</p></section>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

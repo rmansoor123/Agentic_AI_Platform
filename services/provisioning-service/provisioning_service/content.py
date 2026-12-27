@@ -29,21 +29,25 @@ async def register_tools(services: Services, pack: Pack, token: str) -> list[str
     return waiting
 
 
-async def load(services: Services, pack: Pack, token: str) -> None:
+async def load(services: Services, pack: Pack, token: str) -> list[str]:
+    """The documents that wait for a person."""
+    held = []
     for prompt in pack.prompts():
         await services.call("POST", "CONTEXT", "/v1/prompts", token, prompt)
     for name, k in pack.manifest.knowledge.items():
         body = {"name": name} | k.model_dump(exclude={"data_class"})
         await services.call("POST", "KNOWLEDGE", "/v1/collections", token, body)
-        await documents(pack, name, token)
+        held += await documents(pack, name, token)
     for dataset in pack.datasets():
         await services.call("POST", "EVAL", "/v1/datasets", token, dataset)
+    return held
 
 
-async def documents(pack: Pack, collection: str, token: str) -> None:
+async def documents(pack: Pack, collection: str, token: str) -> list[str]:
+    """The documents that the injection check holds back. Agents do not find them until a person releases them."""
     async with httpx.AsyncClient(timeout=60, headers={"Authorization": f"Bearer {token}"}) as c:
 
-        async def one(doc: dict[str, str]) -> None:
+        async def one(doc: dict[str, str]) -> bool:
             form = {k: v for k, v in doc.items() if k != "text"}
             file = (f"{doc['doc_id']}.md", doc["text"].encode(), "text/markdown")
             url = f"{env('KNOWLEDGE_URL')}/v1/collections/{collection}/documents"
@@ -53,8 +57,11 @@ async def documents(pack: Pack, collection: str, token: str) -> None:
                 raise PlatformError("UNAVAILABLE", "knowledge unavailable") from exc
             if r.is_error:
                 raise PlatformError("UPSTREAM_ERROR", f"{doc['doc_id']} was refused: {r.status_code}")
+            return bool(r.json()["quarantined"])
 
-        await asyncio.gather(*(one(d) for d in pack.documents(collection)))
+        docs = pack.documents(collection)
+        held = await asyncio.gather(*(one(d) for d in docs))
+    return [f"{collection}/{d['doc_id']}" for d, h in zip(docs, held, strict=True) if h]
 
 
 async def existing(services: Services, token: str) -> dict[str, set[str]]:

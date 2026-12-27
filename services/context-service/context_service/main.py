@@ -13,6 +13,7 @@ from common.ids import new_id
 from common.pack import vocabulary
 from common.service import create_app
 from common.tenancy import TenantDB, UniqueViolation, owned_session
+from common.timing import watch
 from common.vault import seal_json, unseal_json
 from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
@@ -68,6 +69,11 @@ class AssembleRequest(BaseModel):
 async def assemble_context(
     body: AssembleRequest, claims: Caller, authorization: Annotated[str, Header()]
 ) -> dict[str, Any]:
+    with watch("context"):
+        return await assembled(body, claims, authorization)
+
+
+async def assembled(body: AssembleRequest, claims: Claims, authorization: str) -> dict[str, Any]:
     if (body.org_id, body.subtenant_id, body.agent_version_id) != (
         claims.org_id,
         claims.subtenant_id,
@@ -192,6 +198,18 @@ async def prompts(claims: Caller) -> list[dict[str, Any]]:
             "SELECT name || '@' || version AS prompt, status, created_at FROM prompts ORDER BY name, created_at"
         )
     return [dict(r) for r in rows]
+
+
+@app.get("/v1/prompts/{ref}")
+async def one_prompt(ref: str, claims: Caller) -> dict[str, str]:
+    if "platform_admin" not in claims.roles or claims.actor:
+        raise PlatformError("FORBIDDEN", "platform_admin role required")
+    name, _, version = ref.partition("@")
+    async with db.tx(claims.org_id) as conn:
+        text = await conn.fetchval("SELECT template FROM prompts WHERE name=$1 AND version=$2", name, version)
+    if text is None:
+        raise PlatformError("NOT_FOUND", "no such prompt")
+    return {"prompt": ref, "template": text}
 
 
 class PromptIn(BaseModel):

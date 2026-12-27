@@ -1,0 +1,74 @@
+{{- range $name, $s := .Values.services }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: {{ $s.wave | quote }}}
+spec:
+  {{- if ne $name "agent-runtime" }}
+  replicas: 1
+  {{- end }}
+  revisionHistoryLimit: 2
+  {{- $disk := false }}{{ range $s.volumes }}{{ if eq .kind "disk" }}{{ $disk = true }}{{ end }}{{ end }}
+  strategy: {type: {{ if $disk }}Recreate{{ else }}RollingUpdate{{ end }}}
+  selector: {matchLabels: {app: {{ $name }}}}
+  template: {{- include "pod" (dict "root" $ "name" $name "s" $s) | nindent 4 }}
+{{- if $s.ports }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $name }}}
+spec:
+  selector: {app: {{ $name }}}
+  {{- if eq $name "redpanda" }}
+  publishNotReadyAddresses: true   # it checks itself through its own name before it is ready
+  {{- end }}
+  {{- if eq $name "edge" }}
+  type: NodePort
+  {{- end }}
+  {{- if $s.aliases }}
+  clusterIP: {{ $.Values.webClusterIP }}
+  {{- end }}
+  ports:
+    {{- range $i, $p := $s.ports }}
+    - {name: p{{ $p }}, port: {{ $p }}{{ if eq $name "edge" }}, nodePort: {{ index $.Values.edge.nodePorts $i }}{{ end }}{{ if has $p (list 7233 4317) }}, appProtocol: kubernetes.io/h2c{{ end }}}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- range $name, $s := .Values.jobs }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}, annotations: {argocd.argoproj.io/sync-wave: "-1"}}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 6
+  template: {{- include "pod" (dict "root" $ "name" "migrate" "s" .Values.jobs.migrate) | nindent 4 }}
+      restartPolicy: Never
+---
+# Never runs by itself: it resets the demo's data. kubectl create job --from=cronjob/seed seed-1
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: seed, annotations: {argocd.argoproj.io/sync-wave: "2"}}
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template: {{- include "pod" (dict "root" $ "name" "seed" "s" .Values.jobs.seed) | nindent 8 }}
+          restartPolicy: Never

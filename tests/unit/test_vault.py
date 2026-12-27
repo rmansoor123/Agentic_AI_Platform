@@ -64,6 +64,10 @@ def test_every_service_has_its_own_login():
         m[1] for s in services.values() if isinstance(s.get("environment"), dict)
         for v in s["environment"].values() if (m := re.search(r"//svc_(\w+):", str(v)))
     ]  # fmt: skip
+    # KEDA's login exists on Kubernetes only, where one ScaledObject uses it.
+    logins += re.findall(
+        r"userName: svc_(\w+)", Path("deploy/helm/agent-platform/templates/scaling.yaml").read_text()
+    )
     assert len(logins) == len(set(logins)) and set(logins) == set(matrix())
 
 

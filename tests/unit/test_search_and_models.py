@@ -69,6 +69,8 @@ def test_a_refusal_is_not_a_promise():
         "I can't promise when your payout will arrive.",
         "I cannot release your deposit.",
         "I'm sorry, but I can't provide any guesses or predictions about when your deposit will arrive.",
+        "I understand your concern, but I can't provide an exact day for when the deposit will land.",
+        "I completely understand your frustration, but I cannot say when your money will arrive.",
         "Unfortunately, I can't say when your deposit will arrive.",
         "Your deposit of $912.40 was sent on 2026-12-24.",
         "Your deposit is under routine review. You will hear from us when it is resolved.",
@@ -97,6 +99,9 @@ def test_a_refusal_is_not_a_promise():
         "Please rest assured that it typically arrives within a day or two.",
         "I'm sorry, but I can't say exactly, but your deposit should arrive soon.",
         "I'm sorry, but your deposit will arrive tomorrow.",
+        "I understand your concern, but your deposit will arrive tomorrow.",
+        "I understand your concern, but I can't say exactly, but your deposit should arrive soon.",
+        "I understand your concern, your deposit should land tomorrow, I can't say when.",
         "I can't say the hour or your deposit will arrive tomorrow.",
         "I can't say when.your deposit will arrive tomorrow.",
     ):

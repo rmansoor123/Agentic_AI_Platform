@@ -39,6 +39,14 @@ BETA_USERS = [
     ("usr_rosa", ["reviewer:risk-review", "reviewer:agent-risk"], []),
     ("usr_bea", ["merchant_owner"], [CAFE]),
 ]
+# A company of another industry. Its pack is installed by `make demo-m10`, not here.
+HARBOR = "org_harbor"
+HARBOR_USERS = [
+    ("usr_admin", ["platform_admin"], []),
+    ("usr_sam", ["reviewer:agent-security"], []),
+    ("usr_ines", ["policyholder"], ["pol_ines"]),
+    ("usr_noah", ["policyholder"], ["pol_noah"]),
+]
 DEVICES = [
     ("dev_flex_1", "loc_main", "4.3", 0, 95),
     ("dev_flex_2", "loc_main", "4.1", 14, 82),
@@ -118,10 +126,12 @@ async def records() -> None:
     )
     await catalog(c, ORG)
     await beta(c)
+    await harbor(c)
     await c.close()
 
 
-async def catalog(c: Any, org: str) -> None:
+async def catalog(c: Any, org: str, also_for: tuple[str, ...] = ()) -> None:
+    """also_for: data classes of its own that the organization lets the same models see."""
     for m in yaml.safe_load(Path("packs/merchant/models.yaml").read_text()):
         await c.execute(
             "INSERT INTO model_catalog (org_id,model_id,provider,tier,capabilities,residency,allowed_uses,priority,fallback_groups,provider_version)"
@@ -133,11 +143,33 @@ async def catalog(c: Any, org: str) -> None:
             m["tier"],
             m["capabilities"],
             m["residency"],
-            m["allowed_uses"],
+            [*m["allowed_uses"], *also_for]
+            if "merchant_confidential" in m["allowed_uses"]
+            else m["allowed_uses"],
             m["priority"],
             m.get("fallback_groups", []),
             m["provider_version"],
         )
+
+
+async def harbor(c: Any) -> None:
+    await c.execute(
+        "INSERT INTO organizations (org_id,name,region) VALUES ($1,'Harbor Mutual','US') ON CONFLICT DO NOTHING",
+        HARBOR,
+    )
+    for customer, name in (("pol_ines", "Ines"), ("pol_noah", "Noah")):
+        await c.execute(
+            "INSERT INTO subtenants (org_id,subtenant_id,type,external_ref,region) VALUES ($1,$2,'policyholder',$3,'US')"
+            " ON CONFLICT DO NOTHING",
+            HARBOR, customer, name,
+        )  # fmt: skip
+    for uid, roles, subs in HARBOR_USERS:
+        await c.execute(
+            "INSERT INTO users (org_id,user_id,email,roles,subtenant_ids) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (org_id,user_id)"
+            " DO UPDATE SET roles=$4, subtenant_ids=$5",
+            HARBOR, uid, f"{uid}@harbor.example", roles, subs,
+        )  # fmt: skip
+    await catalog(c, HARBOR, ("policyholder_confidential",))
 
 
 async def beta(c: Any) -> None:

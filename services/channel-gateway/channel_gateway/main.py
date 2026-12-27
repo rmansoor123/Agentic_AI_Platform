@@ -39,8 +39,9 @@ CAPABILITIES = {
     "crm_sidebar": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
     "portal": {"cards": True, "confirmations": True, "voice": False, "markdown": True},
     "sms": {"cards": False, "confirmations": True, "voice": False, "markdown": False},
+    "voice": {"cards": False, "confirmations": True, "voice": True, "markdown": False},  # see voice.py
 }
-Channel = Literal["clover_device", "web_chat", "merchant_dashboard", "crm_sidebar", "portal", "sms"]
+Channel = Literal["clover_device", "web_chat", "merchant_dashboard", "crm_sidebar", "portal", "sms", "voice"]
 
 
 @asynccontextmanager
@@ -82,6 +83,18 @@ class SignIn(BaseModel):
 async def sign_in(body: SignIn) -> dict[str, Any]:
     """Demo sign-in, passed to identity-service, which refuses it unless dev mode is on."""
     out: dict[str, Any] = await services.call("POST", "IDENTITY", "/v1/dev/token", "none", body.model_dump())
+    return out
+
+
+class Code(BaseModel):
+    code: str = Field(max_length=20)
+
+
+@app.post("/v1/dev/step-up")
+async def confirm_identity(body: Code, authorization: Auth) -> dict[str, Any]:
+    """The demo's second factor, passed on in the same way."""
+    token = authorization.split(" ", 1)[1]
+    out: dict[str, Any] = await services.call("POST", "IDENTITY", "/v1/dev/step-up", token, body.model_dump())
     return out
 
 
@@ -848,6 +861,7 @@ PORTAL = [
     ("GET", r"incidents", "FINOPS"),
     ("GET", r"showback|portfolio", "FINOPS"),
     ("GET", r"memories(/proposed)?", "MEMORY"),
+    ("PATCH", r"organization", "PROVISIONING"),
     ("PATCH", r"memories/mem_[0-9A-Z]{26}", "MEMORY"),
     ("DELETE", r"memories/mem_[0-9A-Z]{26}", "MEMORY"),
     ("POST", r"memories:forget", "MEMORY"),
@@ -882,4 +896,13 @@ async def portal(path: str, request: Request, _: User, authorization: Auth) -> R
     return Response(r.content, r.status_code, keep)
 
 
-app.mount("/demo", StaticFiles(directory="apps/demo-channels", html=True))
+class Pages(StaticFiles):
+    """Browsers ask each time whether a page changed, so nobody keeps looking at an old one."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/demo", Pages(directory="apps/demo-channels", html=True))

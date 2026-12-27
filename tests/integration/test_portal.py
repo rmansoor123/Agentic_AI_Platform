@@ -86,7 +86,14 @@ async def test_the_portal_is_for_administrators_and_opens_nothing_else():
     maria = await user_token()
     for path in ("kill-switch", "interactions", "incidents", "showback", "verify"):
         assert (await get(CHANNEL, PORTAL + path, maria)).status_code == 403, path
-    for path in ("agents", "../v1/agents", "kill-switch/../agents", "alerts", "records"):
+    for path in (
+        "tool-servers",
+        "../v1/grants",
+        "kill-switch/../records",
+        "alerts",
+        "records",
+        "service-token",
+    ):
         assert (await get(CHANNEL, PORTAL + path, await admin())).status_code == 404, path
     # A parameter cannot replace the caller's token or the service that is asked.
     r = await get(CHANNEL, PORTAL + "kill-switch?token=x&service=MODEL&headers=y", maria)

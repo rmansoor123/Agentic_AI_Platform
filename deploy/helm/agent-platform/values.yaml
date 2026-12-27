@@ -1,0 +1,12 @@
+# Settings of the cluster. What runs is in generated.yaml (make chart); both files are passed to Helm.
+# Our images by digest, as they were built and signed; `make k8s-up` writes them to images.yaml.
+images: {}
+vault:
+  path: agent-platform        # kv/agent-platform/<service> holds only what that service needs
+runtime:                      # KEDA: one more runtime for every so many runs in progress (INFRA-F05)
+  minReplicas: 1
+  maxReplicas: 4
+  runsPerReplica: 5
+edge:
+  nodePorts: [30443, 30444, 30445]
+webClusterIP: 10.96.80.80     # the made-up websites need a fixed address, because pods find them through /etc/hosts

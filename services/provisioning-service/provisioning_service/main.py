@@ -504,10 +504,11 @@ async def install(name: str, body: Install, claims: Admin, authorization: Auth) 
     ours = [tuple(x) for x in json.loads(before["switched_off"])] if before else []
     result: dict[str, Any] = {
         "servers_to_approve": await content.register_tools(services, pack, token),
+        "held_documents": [],
         "agents": {},
     }
     if not result["servers_to_approve"]:
-        await content.load(services, pack, token)
+        result["held_documents"] = await content.load(services, pack, token)
         off = await content.outdated(services, pack, token) if before else []
         earlier = {
             *(json.loads(before["result"]).get("agents", {}) if before else {}),
@@ -724,15 +725,19 @@ async def watch() -> None:
             log.exception("could not list the organizations")
             continue
         for org in orgs:
-            who = {"org_id": org, "user_id": env("PROVISIONING_ADMIN", "usr_admin")}
             try:
-                token = (await services.call("POST", "IDENTITY", "/v1/dev/token", "none", who))[
-                    "access_token"
-                ]
+                out = await services.call(
+                    "POST",
+                    "IDENTITY",
+                    "/v1/service-token",
+                    "none",
+                    {"org_id": org},
+                    headers={"X-Service-Key": env("SERVICE_KEY")},
+                )
+                token = out["access_token"]
                 await repair(org, token, "provisioning-service")
             except PlatformError as exc:
-                if exc.code != "UNAUTHENTICATED":  # an organization without an administrator has no agents
-                    log.warning("could not compare the agents of %s: %s", org, exc.detail)
+                log.warning("could not compare the agents of %s: %s", org, exc.detail)
             except Exception:
                 log.exception("could not compare the agents of %s", org)
 

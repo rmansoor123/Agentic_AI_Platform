@@ -14,7 +14,7 @@ from common.auth import Claims, claims_for, require_claims
 from common.clients import Services
 from common.config import env
 from common.errors import PlatformError
-from common.events import Publisher
+from common.events import Outbox
 from common.fingerprint import fingerprint
 from common.ids import new_id
 from common.service import create_app
@@ -28,14 +28,14 @@ from registry_service import reviews
 log = logging.getLogger("registry-service")
 db: TenantDB
 services: Services
-events: Publisher
+events: Outbox
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global db, services, events
-    db, services, events = await TenantDB.connect(env("DATABASE_URL")), Services(), Publisher()
-    await events.start()
+    db, services = await TenantDB.connect(env("DATABASE_URL")), Services()
+    events = Outbox(db)
     yield
     await events.stop()
     await services.close()
@@ -67,7 +67,9 @@ async def announce(claims: Claims, change: str, target: str) -> None:
     enforcement never depends on this message arriving."""
     event = {"org_id": claims.org_id, "change": change, "target": target, "by": claims.sub, "at": time.time()}
     try:
-        await events.publish("registry.changes", event)
+        async with db.tx(claims.org_id) as conn:
+            await events.add(conn, "registry.changes", event)
+        events.send_soon()
     except Exception:
         log.exception("could not announce %s of %s", change, target)
 

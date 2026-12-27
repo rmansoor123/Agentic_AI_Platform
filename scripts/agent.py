@@ -6,6 +6,7 @@ agent eval agents/my-helper                                      play its eval c
 agent deploy agents/my-helper                                    put it in service, as far as reviews and evals allow; repeat to continue
 agent status [my-helper]                                         what is in service, and what a version waits for
 agent validate FILE                                              check a definition, change nothing
+agent export my-agent [--into agents]                            an agent from the builder as files and code (DEV-F12)
 agent new-server my-shop --tool look_up                          a tool server from the template, ready for its contract check
 agent apply FILE [--semver 1.2.0] [--skip-evals "why"]           like deploy, for a definition alone; a reason instead of evals is recorded
 
@@ -39,6 +40,7 @@ def port(name: str, default: int) -> str:
 
 IDENTITY, PROVISIONING = port("PORT_IDENTITY", 18001), port("PORT_PROVISIONING", 18017)
 REGISTRY, EVAL = port("PORT_REGISTRY", 18002), port("PORT_EVAL", 18010)
+CONTEXT = port("PORT_CONTEXT", 18008)
 
 
 def call(method: str, url: str, body: Any = None, confirm: bool = False) -> Any:
@@ -95,6 +97,57 @@ def init(a: argparse.Namespace) -> int:
     print(
         f'{folder}: agent.yaml, prompts/system.md, evals/golden.jsonl\nnext: agent run {folder} "a question"'
     )
+    return 0
+
+
+GRAPH = '''"""{name} as code: the same steps as in agent.yaml, ready to be changed in Python.
+
+`agent run {folder} "a question"` runs agent.yaml, with these steps, on the platform. To run your own version of this file
+instead, copy the folder into a pack's Python package, set pattern.graph.module in agent.yaml to its module name (for example
+my_agents.{module}) in place of pattern.flow, and list the package in AGENT_PACKAGES. Graphs must come from platform_sdk:
+its context is the only way to a model, a tool or a person, so every check still applies.
+"""
+
+from pathlib import Path
+
+import yaml
+from platform_sdk.agent import AgentGraph
+from platform_sdk.steps import build as from_steps
+
+DEFINITION = yaml.safe_load((Path(__file__).parent / "agent.yaml").read_text())
+
+
+def build() -> AgentGraph:
+    graph = from_steps(DEFINITION)
+    # Add your own nodes here: graph.node("name", function), then graph.edge or graph.branch.
+    return graph
+'''
+
+
+def export(a: argparse.Namespace) -> int:
+    folder = a.into / a.name
+    if folder.exists():
+        sys.exit(f"{folder} exists already; choose another folder with --into")
+    found = [x for x in call("GET", REGISTRY + "/v1/agents") if x["name"] == a.name]
+    if not found:
+        sys.exit(f"no agent called {a.name} is in service")
+    d = call("GET", f"{REGISTRY}/v1/versions/{found[0]['version_id']}")["definition"]
+    if "module" in (d["pattern"].get("graph") or {}):
+        sys.exit(f"{a.name} is code already: {d['pattern']['graph']['module']}")
+    files = {"agent.yaml": yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=120)}
+    for key, ref in d["instructions"]["prompts"].items():
+        files[f"prompts/{key}.md"] = call("GET", f"{CONTEXT}/v1/prompts/{ref}")["template"]
+    for ref in d["evals"]["datasets"]:
+        if (
+            ref.partition("@")[0] == f"{a.name}-golden"
+        ):  # shared datasets stay where they are; agent.yaml names them
+            cases = call("GET", f"{EVAL}/v1/datasets/{ref}")["cases"]
+            files["evals/golden.jsonl"] = "".join(json.dumps(c) + "\n" for c in cases)
+    files["graph.py"] = GRAPH.format(name=a.name, folder=folder, module=a.name.replace("-", "_"))
+    for name, text in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    print(f'{folder}: {", ".join(files)}\nnext: agent run {folder} "a question"')
     return 0
 
 
@@ -285,6 +338,10 @@ def main() -> int:
     w.add_argument("--tool", default="look_up")
     w.add_argument("--into", type=Path, default=Path("tool-servers"))
     w.set_defaults(run=new_server)
+    x = commands.add_parser("export", help="an agent made in the builder, as files and code")
+    x.add_argument("name")
+    x.add_argument("--into", type=Path, default=Path("agents"))
+    x.set_defaults(run=export)
     r = commands.add_parser("run", help="try it against made-up systems")
     r.add_argument("folder", type=Path)
     r.add_argument("text")

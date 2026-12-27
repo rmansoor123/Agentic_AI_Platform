@@ -1,0 +1,30 @@
+apiVersion: platform/v1
+kind: Agent
+metadata: {name: claims-status, org_id: org_demo, owner_team: claims-service, accountable_user: usr_admin@harbor.example, cost_center: CL-10, pack: insurance}
+purpose:
+  goal: Tell policyholders where their claim stands and what they can do next
+  in_scope: [claim status, missing documents, how claims work]
+  out_of_scope: [deciding a claim, promising a payment, changing a policy]
+  audience: policyholder
+pattern:
+  template: support
+  flow:
+    - {id: claims, type: tool, tool: insurance-claims.find_claims, progress: Looking at your claims}
+    - {id: help, type: agentic, tools: [insurance-claims.get_claim, knowledge.search_knowledge], max_steps: 5}
+instructions: {prompts: {system: claims-status@1}, tone: "calm, clear, plain language"}
+context: {budget_tokens: 8000}
+knowledge: {collections: [claims-guide]}
+memory: {types: [working], blocked_categories: [pan, bank_account, ssn, health]}
+tools:
+  - insurance-claims.find_claims
+  - insurance-claims.get_claim
+  - knowledge.search_knowledge
+models: {default: {capability: tool_calling, tier: mid}, fallbacks: [mid-alt-provider], residency: US, budget_per_task_usd: 0.1}
+risk: {tier: L1, data_classes: [policyholder_confidential], guardrail_profile: standard}
+channels: {surfaces: [web_chat]}
+evals:
+  datasets: [claims-golden@v1]
+  thresholds: {hard: {valid_tool_args: 0.9}, soft: {task_success: 0.9}}
+slos: {availability: 0.99, latency_p95_s: 30, quality_floor_task_success: 0.9}
+kpis: [containment_rate, csat]
+budgets: {monthly_usd: 100, warn_at: 0.8}

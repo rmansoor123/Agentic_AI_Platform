@@ -12,32 +12,33 @@
 <section><div class="fields"><label>Organization<select id="org"><option value="org_demo">Demo Org</option><option value="org_beta">Beta Org</option></select></label></div>
 <div id="about"></div><p id="orgstate" role="status" class="soft"></p>
 <form id="rules"><div class="fields"><label>Monthly budget for all agents, USD<input id="budget" type="number" min="0" step="1" placeholder="No limit"></label>
-<label>Tools nobody may use<select id="denied"></select></label></div>
-<p class="soft">Rules here can only be stricter than the platform and its packs. Both changes need a second confirmation of your identity.</p>
+<label>Confirmation code<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label></div>
+<label>Tools nobody may use<select id="denied" multiple size="6"></select></label>
+<p class="soft">Rules here can only be stricter than the platform and its packs. Saving rules and removing a pack need your confirmation code. In this demo it is 000000.</p>
 <button class="go">Save rules</button> <span id="saved" role="status" class="soft"></span></form></section>
 <h2>Packs</h2><p id="state" role="status" class="soft">Loading…</p><div id="list"></div>
 </main>
 <script src="nav.js"></script><script src="portal.js"></script>
 <script>
-// Rules and removals need a fresh proof of who you are, for a few minutes.
-async function verify(){if(!token)await signIn();const r=await direct('POST','/v1/dev/step-up',{code:'000000'});token=(await r.json()).access_token}
+// Rules and removals need a fresh proof of who you are.
+async function verify(){const code=$('code').value.trim();if(!code){$('code').focus();throw new Error('Enter your confirmation code first.')}if(!token)await signIn();const r=await direct('POST','/v1/dev/step-up',{code});token=(await r.json()).access_token}
 const named={'installed':'Installed','waiting':'Waiting for approval','uninstalled':'Removed','not installed':'Not installed'};
 function card(p){const s=el('section'),line=el('p','','soft'),row=el('div','','row'),r=p.result||{},stuck=Object.entries(r.agents||{}).filter(([,a])=>a.status!=='done');line.setAttribute('role','status');
   const newer=p.installed_version&&p.installed_version!==p.version;
   s.append(el('h3',p.title),el('p',p.about),pairs([['Status',named[p.status]],['Version',p.installed_version?p.installed_version+(newer?`, ${p.version} is available`:''):p.version],['Agents',p.agents],['Collections',p.collections],['Tool servers',p.servers],
-    ['Servers to approve',r.servers_to_approve?.length?r.servers_to_approve:null],['Not running yet',stuck.length?stuck.map(([n,a])=>`${n}: ${a.detail||(a.problems||[]).join('; ')||a.status}`):null]]),row,line);
-  const send=(what,body)=>async()=>{await verify();await load(`packs/${p.pack}/${what}`,body);await refresh()};
+    ['Servers to approve',r.servers_to_approve?.length?r.servers_to_approve:null],['Documents a person must release first',r.held_documents?.length?r.held_documents:null],['Not running yet',stuck.length?stuck.map(([n,a])=>`${n}: ${a.detail||(a.problems||[]).join('; ')||a.status}`):null]]),row,line);
+  const send=(what,body)=>async()=>{if(what==='uninstall')await verify();await load(`packs/${p.pack}/${what}`,body);await refresh()};
   if(p.status!=='installed'||newer)row.append(button(newer&&p.status==='installed'?'Upgrade':p.status==='waiting'?'Continue':'Install','go',b=>busy(b,line,'Working. This can take a minute…',send('install',{}))));
   if(p.status==='installed'&&p.pack!=='platform'){const l=el('label','Why remove it?'),n=el('input');n.maxLength=300;l.append(n);row.append(l,button('Remove','stop',b=>{if(n.value.trim().length<3){line.className='bad';line.textContent='Say why first.';n.focus();return}busy(b,line,'Switching its agents and tools off…',send('uninstall',{reason:n.value.trim()}))}))}
   return s}
 async function refresh(){const[o,packs,tools]=await Promise.all([load('organization'),load('packs'),load('tools')]);
-  $('about').replaceChildren(pairs([['Name',o.name],['Region',o.region+': data is stored and models run only there'],['Agent that answers by default',o.settings.default_agent||'none']]));
-  $('budget').value=o.settings.monthly_budget_usd??'';choices($('denied'),[['','None'],...tools.map(t=>t.name)],(o.settings.denied_tools||[])[0]||'');
+  $('about').replaceChildren(pairs([['Name',o.name],['Region',o.region+': models run only there, and stored data is marked with it'],['Agent that answers by default',o.settings.default_agent||'none']]));
+  $('budget').value=o.settings.monthly_budget_usd??'';choices($('denied'),tools.map(t=>t.name));for(const x of $('denied').options)x.selected=(o.settings.denied_tools||[]).includes(x.value);
   $('list').replaceChildren(...packs.map(card));$('state').textContent=''}
 async function start(){$('state').textContent='Loading…';try{await refresh()}catch(e){$('state').textContent=e.message}}
 $('org').value=org();$('org').onchange=()=>{sessionStorage.setItem('org',$('org').value);token=null;$('saved').textContent='';start()};
 $('rules').onsubmit=e=>{e.preventDefault();busy(e.submitter,$('saved'),'Saving…',async()=>{await verify();const b=$('budget').value;
-  await direct('PATCH','/v1/portal/organization',{monthly_budget_usd:b===''?null:Number(b),denied_tools:$('denied').value?[$('denied').value]:null});await refresh();return 'Saved. It holds from the next call.'})};
+  await direct('PATCH','/v1/portal/organization',{monthly_budget_usd:b===''?null:Number(b),denied_tools:$('denied').selectedOptions.length?[...$('denied').selectedOptions].map(x=>x.value):null});await refresh();return 'Saved. It holds from the next call.'})};
 start();
 </script>
 </body>
