@@ -20,6 +20,8 @@ Needs Docker (18 GB), uv, Ollama with `qwen2.5:7b`, and `OPENAI_API_KEY` in `.en
 | `make ci scan-image` | Every check; uses its own disposable stack |
 | `make down` | Stop, keeping data |
 
+**Coding agents:** start with `AGENTS.md` and `docs/handoff.md`.
+
 ## Demo
 
 1. Open http://localhost:18000/demo/ and send: "My deposit from yesterday didn't arrive and my card reader keeps

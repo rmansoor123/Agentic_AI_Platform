@@ -1,5 +1,10 @@
 # CLAUDE.md: working rules for the agent platform build
 
+@AGENTS.md
+
+Several coding agents work on this project. `AGENTS.md` (above) says how they take over from each other; `docs/handoff.md`
+says where the work stands. The rules below apply to all of them.
+
 ## Source of truth
 - docs/spec.md is the specification. Requirement IDs (e.g. TOOL-F07) are binding.
 - Design rationale lives in the reference playbook; do not re-decide settled choices.

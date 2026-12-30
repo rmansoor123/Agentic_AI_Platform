@@ -209,13 +209,10 @@ tests failed while the OpenAI account was out of credits (error 429). It has to 
 - Daily grades come from judges that no person has calibrated, so read the trend, not the level.
 - Still open from before: development sign-in, no TLS until M9, CI never run on GitHub.
 
-## M6 Developer platform: in progress, approved by the owner 2026-12-26
+## M6 Developer platform: built 2026-12-26, final checks open
 
-| Slice | Requirements | State |
-| --- | --- | --- |
-| Definition schema, safety rules, `make validate` | DEV-F01, F02 | Built; own live tests pass |
-| Reviews by risk tier, agent status, retirement | DEV-F05, F11, REG-F03, TRUST-F27 | Built; own live tests pass; no portal page yet |
-| Apply a definition, repair what was changed by hand | DEV-F03, F04 | Built; own live tests pass; a deleted grant came back by itself in 54 s |
+Definitions and `make validate`, reviews by risk tier, provisioning that repairs changes made by hand, templates, command
+line, playground, intake, handoffs between agents. `make demo-m6` passed.
 
 Search and memory moved to a local embedding model on 2026-12-26 (ADR-0029), asked for by the owner. Recall on
 retrieval-golden@v1 is unchanged: 0.972 and 0.980 in the top three, 1.0 in the top five. A fresh install works without OpenAI.
@@ -226,3 +223,35 @@ Not yet verified: OpenAI refuses calls since 2026-12-26 because the account has 
 the judges fail until then (after the second slice: 4 of 57 in the files it touches: 2 in test_trust.py, 1 in test_live_quality.py, 1 in
 test_versions.py where the local model took over and skipped a step). The full integration run is
 due for M5 and for every M6 slice as soon as credits are back.
+
+## M7 Portal and sample agents: built 2026-12-26, final checks open
+
+Portal, no-code builder, support desk, four more agents with their own eval sets. The eval sets passed on qwen2.5:7b.
+`make demo-m7` passed 4 of 5 parts; "A meeting starts the copilot by itself" failed beside other tests and was not repeated.
+The attack set of onboarding-risk has not been run.
+
+## M8 Packs and a second organization: built 2026-12-26, final checks open
+
+Install, upgrade and remove packs; a second organization in the EU with its own rules and keys. `make demo-m8` passed.
+
+## M9 Scale and recovery: in progress
+
+| Part | Result on 2026-12-26 |
+| --- | --- |
+| Restore drill | Passed all 5 checks in 11 s: 65 tables, 966 rows, 227 audit records, 223 objects |
+| Encrypted entrance, automatic repair | Tests pass |
+| Load, 55 users for 60 s | No errors after the last fixes, but no conversation finished in time. All 8 speed targets missed (docs/handoff.md) |
+| Chaos tests, 100 restarts | Written, never run successfully |
+| `make restore` on a running stack | Not tried |
+| Kubernetes | Written, never started |
+
+## M10 Final demo: in progress
+
+Insurance pack, agent export, voice connection point (no speech provider), architecture page and accessibility check (39 of
+39) are built and tested. `scripts/demo.py`, the 14-part tour, has never been run. README and architecture document are open.
+
+## Last full integration run, 2026-12-26
+
+13 of about 200 tests failed. Nine need OpenAI credits. Three were fixed and pass. `test_gate` is open: its first cause is
+fixed, then its attack part failed with timeouts while the computer was overloaded. The full run was not repeated.
+The first run on GitHub (2026-12-27) stopped because GitHub's machine ran out of disk space.

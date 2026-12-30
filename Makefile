@@ -123,6 +123,8 @@ integration: env ## disposable stack on its own ports and volumes
 	$(TEST) up -d --build && $(TEST_ENV) uv run python scripts/wait_healthy.py 18233 docker compose -p agent-platform-test \
 	  && $(TEST) run --rm seed && $(TEST) run --rm seed \
 	  && $(TEST_ENV) uv run --env-file .env pytest tests/integration -q; s=$$?; $(TEST) down -v; exit $$s
+test-files:      ## some integration tests on the stack of `make gate-stack`: make test-files FILES="bakery tools"
+	$(TEST_ENV) uv run --env-file .env pytest $(foreach f,$(FILES),tests/integration/test_$(f).py) -q -rfE
 test: unit integration
 trace:
 	uv run python scripts/traceability.py
